@@ -24,7 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Host` 127.0.0.1 or localhost is accepted and any request with an
   `Origin` header is refused. `--no-tables` turns it all off;
   `--tables-max-bytes` caps the mirror (256 MiB). New dependencies:
-  `parquet-go/parquet-go` (Apache-2.0) and `twmb/avro` (MIT).
+  `parquet-go/parquet-go` (Apache-2.0) and `twmb/avro` (MIT). A write to a
+  table names its writer: the Iceberg Kafka Connect sink, Confluent
+  Tableflow, Redpanda Iceberg Topics, Aiven Iceberg Topics or StreamNative
+  Ursa's compaction service.
 
 ### Changed
 

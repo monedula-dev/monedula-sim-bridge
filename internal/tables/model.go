@@ -56,7 +56,7 @@ type VersionMessage struct {
 	Version    int            `json:"version"`
 	Metadata   *TableMetadata `json:"metadata"`
 	// Writer picks the write refusal text: connectSink, tableflow,
-	// redpandaIceberg, aivenIceberg; absent for the table client.
+	// redpandaIceberg, aivenIceberg, ursaTables; absent for the table client.
 	Writer string `json:"writer,omitempty"`
 }
 

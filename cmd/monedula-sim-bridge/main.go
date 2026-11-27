@@ -15,6 +15,7 @@ import (
 
 	"github.com/monedula-dev/monedula-sim-bridge/internal/bridge"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/pairing"
+	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
 )
 
 // version is stamped by release builds (GoReleaser: -ldflags
@@ -50,6 +51,10 @@ func main() {
 	wsPort := flag.Int("ws-port", 19190, "WebSocket port for the simulator tab (127.0.0.1 only)")
 	basePort := flag.Int("base-port", 19092, "first client port; broker N listens on base-port+N-1 (127.0.0.1 only)")
 	tickMs := flag.Int("tick-ms", 1200, "tick interval in ms, 50..1200: the sim time one tick stands for (shorter ticks answer requests sooner; for tests with the headless host)")
+	catalogPort := flag.Int("catalog-port", tables.DefaultCatalogPort, "Iceberg REST catalog port for the simulator's tables (127.0.0.1 only)")
+	s3Port := flag.Int("s3-port", tables.DefaultS3Port, "S3-compatible port serving the tables' files from memory (127.0.0.1 only)")
+	noTables := flag.Bool("no-tables", false, "do not serve the simulator's tables: Kafka only")
+	tablesMaxBytes := flag.Int64("tables-max-bytes", tables.DefaultMaxBytes, "cap on the bytes of table files held in memory")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 
@@ -63,6 +68,19 @@ func main() {
 	}
 	if !validPort(*basePort) {
 		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: --base-port %d is not in 1..65535\n", *basePort)
+		os.Exit(2)
+	}
+
+	if !validPort(*catalogPort) {
+		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: --catalog-port %d is not in 1..65535\n", *catalogPort)
+		os.Exit(2)
+	}
+	if !validPort(*s3Port) {
+		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: --s3-port %d is not in 1..65535\n", *s3Port)
+		os.Exit(2)
+	}
+	if *tablesMaxBytes < 1 {
+		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: --tables-max-bytes %d must be positive\n", *tablesMaxBytes)
 		os.Exit(2)
 	}
 
@@ -82,7 +100,8 @@ func main() {
 
 	code := pairing.NewCode()
 	b, err := bridge.New(bridge.Options{WSPort: *wsPort, BasePort: *basePort, Code: code, Version: version,
-		Tick: time.Duration(*tickMs) * time.Millisecond, Log: os.Stderr})
+		Tick: time.Duration(*tickMs) * time.Millisecond, Log: os.Stderr,
+		NoTables: *noTables, CatalogPort: *catalogPort, S3Port: *s3Port, TablesMaxBytes: *tablesMaxBytes})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: %v\n", err)
 		os.Exit(1)
@@ -91,6 +110,9 @@ func main() {
 	fmt.Printf("monedula-sim-bridge %s\n", version)
 	fmt.Printf("Pairing code: %s\n", code)
 	fmt.Printf("WebSocket:    ws://%s/\n", b.Addr())
+	if !*noTables {
+		fmt.Printf("Tables:       http://127.0.0.1:%d (Iceberg REST catalog), http://127.0.0.1:%d (S3), once the playground serves tables\n", *catalogPort, *s3Port)
+	}
 
 	if err := b.Run(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "monedula-sim-bridge: %v\n", err)

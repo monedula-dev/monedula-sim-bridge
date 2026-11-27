@@ -1,5 +1,6 @@
-// Package bridge wires the host link, the relay and the per-broker listeners
-// into one runnable bridge. main and the end-to-end tests both use it.
+// Package bridge wires the host link, the relay, the per-broker listeners
+// and the table listeners into one runnable bridge. main and the end-to-end
+// tests both use it.
 package bridge
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/monedula-dev/monedula-sim-bridge/internal/brokersrv"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
+	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
 )
 
 var (
@@ -38,6 +40,17 @@ type Options struct {
 	Tick time.Duration
 	// Log receives listener errors; nil discards them.
 	Log io.Writer
+
+	// NoTables keeps the table listeners closed and welcome without
+	// "tables" (--no-tables): Kafka only.
+	NoTables bool
+	// CatalogPort and S3Port are the Iceberg REST catalog's and the S3
+	// subset's ports on 127.0.0.1; 0 picks a free one.
+	CatalogPort int
+	S3Port      int
+	// TablesMaxBytes caps the table mirror; 0 means the default (256 MiB),
+	// negative no cap.
+	TablesMaxBytes int64
 }
 
 // Bridge is a configured, bound bridge. Call Run once.
@@ -46,6 +59,10 @@ type Bridge struct {
 	ln   net.Listener
 	link *hostlink.Link
 	srv  *brokersrv.Server
+	// mirror and tables serve the simulator's Iceberg tables (nil with
+	// NoTables).
+	mirror *tables.Mirror
+	tables *tables.Server
 
 	// applyMu orders cluster applies against the unpair cleanup.
 	applyMu sync.Mutex
@@ -62,7 +79,8 @@ func New(opts Options) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	link := hostlink.New(hostlink.Options{Code: opts.Code, BridgeVersion: opts.Version, BasePort: opts.BasePort, Tick: opts.Tick, Now: time.Now})
+	link := hostlink.New(hostlink.Options{Code: opts.Code, BridgeVersion: opts.Version, BasePort: opts.BasePort, Tick: opts.Tick, Now: time.Now,
+		Tables: !opts.NoTables})
 	rl := relay.New(link)
 	srv := brokersrv.New(brokersrv.Options{
 		BasePort: opts.BasePort,
@@ -71,6 +89,22 @@ func New(opts Options) (*Bridge, error) {
 		OnError:  func(err error) { fmt.Fprintf(log, "monedula-sim-bridge: %v\n", err) },
 	})
 	b := &Bridge{opts: opts, ln: ln, link: link, srv: srv}
+	if !opts.NoTables {
+		b.mirror = tables.NewMirror(tables.MirrorOptions{MaxBytes: opts.TablesMaxBytes,
+			Logf: func(format string, args ...any) { fmt.Fprintf(log, "monedula-sim-bridge: "+format+"\n", args...) }})
+		b.tables = tables.NewServer(tables.ServerOptions{CatalogPort: opts.CatalogPort, S3Port: opts.S3Port,
+			Mirror: b.mirror, Paired: link.Paired})
+		// The tables.* messages, in order, on the host's read loop. The
+		// listeners open once a paired host's catalog lists a table.
+		link.OnTables(func(typ string, data []byte) {
+			if b.mirror.Apply(typ, data) != nil || typ != tables.TypeCatalog || !b.mirror.HasTables() || b.tables.IsOpen() {
+				return
+			}
+			if err := b.tables.Open(); err != nil {
+				fmt.Fprintf(log, "monedula-sim-bridge: table listeners: %v\n", err)
+			}
+		})
+	}
 	// The served topics' ids, as each cluster message lists them.
 	link.OnTopics(func(ts []hostlink.TopicID) {
 		m := make(map[string]string, len(ts))
@@ -86,6 +120,11 @@ func New(opts Options) (*Bridge, error) {
 		b.applyMu.Lock()
 		defer b.applyMu.Unlock()
 		srv.Drain()
+		// The table mirror goes with its host: the catalog answers 503
+		// and every key NoSuchKey until a host pairs and pushes again.
+		if b.mirror != nil {
+			b.mirror.Drop()
+		}
 	})
 	return b, nil
 }
@@ -104,6 +143,22 @@ func (e connEvents) ConnClose(connID string) {
 
 // Addr is the WebSocket listener address (host:port).
 func (b *Bridge) Addr() string { return b.ln.Addr().String() }
+
+// CatalogAddr and S3Addr are the table listeners' addresses, "" while they
+// are closed (or with NoTables).
+func (b *Bridge) CatalogAddr() string {
+	if b.tables == nil {
+		return ""
+	}
+	return b.tables.CatalogAddr()
+}
+
+func (b *Bridge) S3Addr() string {
+	if b.tables == nil {
+		return ""
+	}
+	return b.tables.S3Addr()
+}
 
 // Run serves until ctx ends, then closes the host socket, every client
 // listener and connection, and the WebSocket listener. It returns nil after a
@@ -130,6 +185,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 	close(stop)
 	<-applied
 	b.srv.Close()
+	if b.tables != nil {
+		b.tables.Close()
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}

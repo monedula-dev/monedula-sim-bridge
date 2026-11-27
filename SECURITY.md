@@ -4,6 +4,10 @@ monedula-sim-bridge listens on your computer and relays Kafka protocol
 requests to the Kafka Simulator tab in your browser. It binds 127.0.0.1 only,
 accepts a WebSocket only from the simulator's origins and only with the
 pairing code it prints, makes no outbound connections and writes no files.
+Its read-only table listeners (the Iceberg REST catalog and the S3 subset,
+off with `--no-tables`) answer only requests whose `Host` is `127.0.0.1` or
+`localhost` with their own port and that carry no `Origin` header, send no
+CORS headers and refuse every write.
 Please report anything that breaks those properties privately.
 
 ## Reporting a vulnerability

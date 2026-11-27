@@ -92,6 +92,7 @@ type seqState struct {
 type Host struct {
 	c        *websocket.Conn
 	basePort int
+	tables   bool // paired at version 5 with tables
 	done     chan struct{}
 
 	mu          sync.Mutex
@@ -115,9 +116,27 @@ type Host struct {
 	no848      bool            // consumerGroupHeartbeat answers 35 (SetConsumerProtocol)
 }
 
-// Dial connects to the bridge at wsAddr (host:port), pairs with code and
-// sends the initial cluster message.
+// Dial connects to the bridge at wsAddr (host:port), pairs with code at
+// protocol version 4 and sends the initial cluster message.
 func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
+	return dial(ctx, wsAddr, code, 0)
+}
+
+// DialTables is Dial offering maxProtocolVersion 5 (tables); Tables reports
+// whether the bridge's welcome accepted it.
+func DialTables(ctx context.Context, wsAddr, code string) (*Host, error) {
+	return dial(ctx, wsAddr, code, 5)
+}
+
+// Tables reports whether the bridge paired at version 5 with tables.
+func (h *Host) Tables() bool { return h.tables }
+
+// SendRaw sends one prepared JSON message (a tables.* message).
+func (h *Host) SendRaw(ctx context.Context, b []byte) error {
+	return h.c.Write(ctx, websocket.MessageText, b)
+}
+
+func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, error) {
 	hdr := http.Header{}
 	hdr.Set("Origin", Origin)
 	c, _, err := websocket.Dial(ctx, "ws://"+wsAddr+"/", &websocket.DialOptions{HTTPHeader: hdr})
@@ -142,7 +161,11 @@ func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
 	}
 	h.addTopic("orders", 1, 2, 3)
 
-	if err := h.send(ctx, map[string]any{"type": "hello", "protocolVersion": 4, "token": code, "kafkaBaseline": "kafka-4.4-stable"}); err != nil {
+	hello := map[string]any{"type": "hello", "protocolVersion": 4, "token": code, "kafkaBaseline": "kafka-4.4-stable"}
+	if maxVersion > 0 {
+		hello["maxProtocolVersion"] = maxVersion
+	}
+	if err := h.send(ctx, hello); err != nil {
 		c.CloseNow()
 		return nil, err
 	}
@@ -155,12 +178,14 @@ func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
 		Type     string `json:"type"`
 		Reason   string `json:"reason"`
 		BasePort int    `json:"basePort"`
+		Tables   bool   `json:"tables"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" {
 		c.CloseNow()
 		return nil, errors.New("fakehost: not welcomed: " + string(b))
 	}
 	h.basePort = w.BasePort
+	h.tables = w.Tables
 	if err := h.SendCluster(ctx); err != nil {
 		c.CloseNow()
 		return nil, err

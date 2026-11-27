@@ -31,6 +31,7 @@ var writerNames = map[string]string{
 	"tableflow":       "Confluent Tableflow",
 	"redpandaIceberg": "Redpanda Iceberg Topics",
 	"aivenIceberg":    "Aiven Iceberg Topics",
+	"ursaTables":      "StreamNative Ursa's compaction service",
 	"":                "the table client",
 }
 

@@ -5,7 +5,8 @@ committed table version, the bridge encodes real files from it and serves
 them to stock engines (DuckDB, PyIceberg, Spark, Trino) through a read-only
 Iceberg REST catalog and a read-only S3-compatible endpoint, both on
 127.0.0.1. Everything else, every Kafka message included, is exactly as in
-[version 4](protocol-v4.md).
+[version 4](protocol-v4.md). An additive part of version 5 emulates
+Confluent Lightning Tables' query API (see Lightning Tables below).
 
 Design: the website's
 `docs/superpowers/specs/2026-11-27-kafka-sim-bridge-table-apis-design.md`
@@ -137,3 +138,84 @@ Object storage unavailable: every S3 read answers 503.
   `epochMs`); partition values over a timestamp column are recomputed on the
   shifted value; snapshot summaries' `added-files-size`,
   `removed-files-size` and `total-files-size` are real bytes.
+
+## Lightning Tables (additive)
+
+An emulation of Confluent Lightning Tables' HTTP query API, added within
+version 5 (no version bump). Design: the website's table APIs spec, section
+12 "Phase 2b". Confluent's documents, read 2026-11-28:
+[Query a Lightning Table with the API](https://docs.confluent.io/cloud/current/lightning-tables/query/api.html),
+[Execute SQL Statement](https://docs.confluent.io/cloud/current/ccloud/execute-query-v-1-statement/),
+[Query Async Job Status](https://docs.confluent.io/cloud/current/ccloud/get-query-v-1-job-status/),
+[SQL reference](https://docs.confluent.io/cloud/current/lightning-tables/query/sql-reference.html).
+
+### Messages
+
+- **Welcome**: a version 5 welcome with `"tables": true` adds
+  `"lightning": true` unless the bridge runs with `--no-lightning` (or
+  `--no-tables`, which drops both). A host sends `lightning.*` only to a
+  bridge that said so; the bridge ignores `lightning.*` from a host it did
+  not tell.
+- **Host -> bridge**: `{"type":"lightning.tables","tables":["orders"]}`, the
+  topics with a Lightning Table that is not Off, at the pairing (an empty
+  list too) and on every change. The listener opens at the first non-empty
+  list and stays open. A host that sent no `lightning.tables` during its
+  pairing (an older playground) is sent no statement: the bridge answers
+  503 itself.
+- **Bridge -> host**: each statement as
+  `{"type":"request","id":91,"connId":"","nodeId":0,"api":"lightning.query","apiVersion":0,"clientId":"<User-Agent>","expectResponse":true,"body":{"catalog":"env-sim","database":"lkc-sim","query":"SELECT ..."}}`:
+  no connection, no `conn.open`. The host parses the SQL and runs it on its
+  displayed frame with the Query tab's query.
+- **Host -> bridge**: `{"type":"response","id":91,"body":{"table":"orders","columns":[{"name":"key","type":"VARCHAR","nullable":true},{"name":"ts","type":"BIGINT","nullable":true}],"rows":[["k1",1200]]}}`,
+  or `{"body":{"error":{"status":400,"detail":"...","pointer":"/query"}}}`
+  (status 400 or 404, `pointer` optional). Values are plain JSON; the
+  bridge encodes them.
+
+### What the bridge serves
+
+On `http://127.0.0.1:19184` (`--lightning-port`), plain HTTP:
+
+- `POST /query/v1` with Confluent's JSON body: `catalog_name` (environment
+  id), `database_name` (Kafka cluster id) and `query` required;
+  `options.max_result_rows` (an integer 1..200, the reference's schema; it
+  truncates the host's rows), `options.result_format` (`JSON`, the
+  default; `ARROW_STREAM` answers 400, not emulated), `client_info`
+  (ignored). `Authorization: Basic ...` is accepted and not checked; a
+  request without it is answered too.
+  - **200**: `{"api_version":"query/v1","kind":"Statement","result":{"result_format":"JSON","schema":{"columns":[{"name":"key","type":{"type":"VARCHAR","nullable":true,"length":2147483647}},{"name":"ts","type":{"type":"BIGINT","nullable":true}}]},"data":[["k1","1200"]]}}`:
+    every value a string (a number in base 10, a boolean `"TRUE"` or
+    `"FALSE"`), null as null; `CHAR`, `VARCHAR`, `BINARY` and `VARBINARY`
+    carry `length` 2147483647 (unbounded, the reference).
+  - **202 Accepted** when the host has not answered within 10 s (the
+    reference's "10s processing barrier") or the JSON result is over 4 MiB
+    (its "data sets exceed 4 MiB"):
+    `{"api_version":"query/v1","kind":"Statement","result":{"statement_id":"statement_1b2c3d4e5f6a","environment_id":"env-sim","kafka_cluster_id":"lkc-sim","topic_name":"orders"}}`
+    and `Location: /query/v1/jobs/env-sim/lkc-sim/orders/statement_1b2c3d4e5f6a/status`.
+    `topic_name` is the table the host answered for, or for a statement
+    not answered yet the name after `FROM` or `DESCRIBE`. The job keeps
+    waiting for the host up to 30 s (the relay's request timeout).
+  - **Errors** in Confluent's shape, `{"errors":[{"id":"<uuid>","status":"400","title":"Bad Request","detail":"...","source":{"pointer":"/query"}}]}`:
+    400 for a malformed body, a missing field (pointer `/catalog_name`,
+    `/database_name`, `/query`), bad options and the host's 400s; 404 from
+    the host; 405 for another method; 500 for a host answer the bridge
+    cannot read or a host that did not answer in time; 503 while no host is
+    paired or the paired host serves no Lightning Tables (as the catalog).
+- `GET /query/v1/jobs/{environment_id}/{kafka_cluster_id}/{topic_name}/{statement_id}/status`:
+  `{"api_version":"query/v1","kind":"JobStatus","result":{"state":"RUNNING","result_urls":[]}}`,
+  `"SUCCEEDED"` with one URL in `result_urls`, or `"FAILED"` with
+  `"errors":[{"id":"<uuid>","status":"200","code":"FE_STATEMENT_FAILED","title":"Statement Failed","detail":"..."}]`
+  (the reference's `job_failed` example). An unknown statement, or a path
+  naming another environment, cluster or topic, answers 404
+  `FE_STATEMENT_NOT_FOUND` ("No background statement '<id>' was found.").
+  The 64 newest asynchronous statements are kept, in memory.
+- `GET /lightning-results/<statement_id>.json`: the result document, as
+  inline. It stands in for the presigned cloud storage URL and, like cloud
+  storage, refuses a request that carries an `Authorization` header (400).
+- Every response carries `X-Request-Id`. The Host and Origin checks are the
+  table listeners' (403 in the `errors` shape); no CORS headers.
+
+Not emulated: HTTPS (Confluent's JDBC driver adds `https://` and refuses
+`http://` endpoints, so it cannot connect), `ARROW_STREAM`, `SHOW TABLES`'
+result (the host answers 400: no document names its columns),
+authentication (401, 403 per principal), rate limits (429), private
+endpoints.

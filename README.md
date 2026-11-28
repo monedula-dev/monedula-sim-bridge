@@ -56,6 +56,13 @@ load_catalog("sim", type="rest", uri="http://127.0.0.1:19181").load_table(("lkc-
 
 `--catalog-port`, `--s3-port` and `--tables-max-bytes` (default 256 MiB) adjust them; `--no-tables` keeps them closed. Writes are refused. Byte sizes differ between the playground and the served files.
 
+When the playground has a Confluent Lightning Table (the Confluent Tableflow setup), the bridge also answers SQL in the shape of Confluent's Lightning Tables query API, over plain HTTP on `http://127.0.0.1:19184` (`--lightning-port`; `--no-lightning` keeps it closed). It is a simulator emulation: each statement goes to the tab, which answers with its Query tab's query on the frame it shows. Confluent's JDBC driver forces `https://` and cannot connect; curl and scripts can:
+
+```bash
+curl -X POST http://127.0.0.1:19184/query/v1 -H "Content-Type: application/json" -u sim:sim \
+  -d '{"catalog_name":"env-sim","database_name":"lkc-sim","query":"SELECT key, ts FROM orders LIMIT 5"}'
+```
+
 ## Building from source
 
 With Go 1.26 or newer:

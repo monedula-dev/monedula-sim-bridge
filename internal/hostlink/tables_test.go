@@ -124,3 +124,30 @@ func TestTablesMessagesOnlyAtV5(t *testing.T) {
 		}
 	}
 }
+
+// Lightning (protocol v5, additive): "lightning": true only on a version 5
+// welcome, and only with Lightning on.
+func TestWelcomeLightning(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		lightning   bool
+		max         int
+		wantVersion int
+		want        bool
+	}{
+		{"v5 with lightning", true, 5, 5, true},
+		{"v5 without lightning", false, 5, 5, false},
+		{"v4 host", true, 0, 4, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := New(Options{Code: testCode, BridgeVersion: "0.2.0-dev", BasePort: 19092, Tick: time.Hour, Tables: true, Lightning: c.lightning})
+			srv := httptest.NewServer(l.Handler())
+			t.Cleanup(srv.Close)
+			r := &rig{link: l, srv: srv, url: "ws" + strings.TrimPrefix(srv.URL, "http")}
+			w := welcomeFor(t, r, HelloMessage{Type: TypeHello, ProtocolVersion: 4, MaxProtocolVersion: c.max, Token: testCode})
+			if w.ProtocolVersion != c.wantVersion || w.Lightning != c.want {
+				t.Fatalf("got version %d lightning %v", w.ProtocolVersion, w.Lightning)
+			}
+		})
+	}
+}

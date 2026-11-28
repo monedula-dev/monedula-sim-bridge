@@ -36,3 +36,9 @@ func hostAllowed(host string, port int) bool {
 	}
 	return h == "127.0.0.1" || h == "localhost"
 }
+
+// Guard is guard for the other loopback HTTP listeners (the Lightning query
+// API): the same Host and Origin checks, refused in the caller's error shape.
+func Guard(port func() int, refuse func(w http.ResponseWriter, r *http.Request, msg string), next http.Handler) http.Handler {
+	return guard(port, refuse, next)
+}

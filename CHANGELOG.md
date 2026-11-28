@@ -31,6 +31,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AccessDenied`), the step where an engine's `INSERT` stops. `loadTable`
   hands out the region as `s3.region` and `client.region` (the Java FileIO's
   name: Spark and Trino need it).
+- Confluent Lightning Tables' query API, emulated (protocol v5, additive: a
+  version 5 welcome with `"tables": true` adds `"lightning": true`; the host
+  lists its Lightning Tables with `lightning.tables` and answers
+  `lightning.query` requests, `docs/protocol-v5.md`). On 127.0.0.1, plain
+  HTTP (`--lightning-port`, default 19184; `--no-lightning` or
+  `--no-tables` keeps it closed), opened once a paired host lists a
+  Lightning Table: `POST /query/v1` with Confluent's body (`catalog_name`,
+  `database_name`, `query`, `options.max_result_rows` 1-200,
+  `options.result_format` `JSON`), Basic auth accepted and not checked,
+  answered inline in Confluent's JSON result envelope (`api_version`,
+  `kind`, `result.schema.columns` with Flink types, `result.data` as
+  strings); `202 Accepted` with a statement id and `Location` when the tab
+  takes over 10 s or the result is over 4 MiB, then `GET
+  /query/v1/jobs/{env}/{lkc}/{topic}/{statement_id}/status` (`RUNNING`,
+  `SUCCEEDED` with `result_urls`, `FAILED` with `FE_STATEMENT_FAILED`) and
+  the result from `/lightning-results/<id>.json`, which refuses an
+  `Authorization` header as cloud storage does. Errors in Confluent's
+  `errors` shape with an `X-Request-Id` on every response; 503 while no tab
+  is paired or the tab serves no Lightning Tables; the Host and Origin
+  checks of the table listeners. Not emulated: `ARROW_STREAM` (400), HTTPS
+  (Confluent's JDBC driver needs it), authentication and rate limits.
 
 ### Changed
 

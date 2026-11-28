@@ -93,7 +93,9 @@ type Host struct {
 	c        *websocket.Conn
 	basePort int
 	tables   bool // paired at version 5 with tables
-	done     chan struct{}
+	// lightning: the welcome said lightning (protocol v5, additive)
+	lightning bool
+	done      chan struct{}
 
 	mu          sync.Mutex
 	alive       map[int]bool // nodeId -> alive
@@ -114,6 +116,8 @@ type Host struct {
 	nextMember int
 	txns       map[string]*txn // transactional id -> coordinator state
 	no848      bool            // consumerGroupHeartbeat answers 35 (SetConsumerProtocol)
+	// lightningAnswer answers lightning.query (nil: no answer, as an older host)
+	lightningAnswer func(body json.RawMessage) any
 }
 
 // Dial connects to the bridge at wsAddr (host:port), pairs with code at
@@ -130,6 +134,25 @@ func DialTables(ctx context.Context, wsAddr, code string) (*Host, error) {
 
 // Tables reports whether the bridge paired at version 5 with tables.
 func (h *Host) Tables() bool { return h.tables }
+
+// Lightning reports whether the welcome said lightning (protocol v5, additive).
+func (h *Host) Lightning() bool { return h.lightning }
+
+// SendLightningTables sends lightning.tables with these topics.
+func (h *Host) SendLightningTables(ctx context.Context, topics ...string) error {
+	if topics == nil {
+		topics = []string{}
+	}
+	return h.send(ctx, map[string]any{"type": "lightning.tables", "tables": topics})
+}
+
+// AnswerLightning sets how the host answers lightning.query requests: f gets
+// the request body and returns the response body (nil: no answer).
+func (h *Host) AnswerLightning(f func(body json.RawMessage) any) {
+	h.mu.Lock()
+	h.lightningAnswer = f
+	h.mu.Unlock()
+}
 
 // SendRaw sends one prepared JSON message (a tables.* message).
 func (h *Host) SendRaw(ctx context.Context, b []byte) error {
@@ -175,10 +198,11 @@ func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, erro
 		return nil, err
 	}
 	var w struct {
-		Type     string `json:"type"`
-		Reason   string `json:"reason"`
-		BasePort int    `json:"basePort"`
-		Tables   bool   `json:"tables"`
+		Type      string `json:"type"`
+		Reason    string `json:"reason"`
+		BasePort  int    `json:"basePort"`
+		Tables    bool   `json:"tables"`
+		Lightning bool   `json:"lightning"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" {
 		c.CloseNow()
@@ -186,6 +210,7 @@ func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, erro
 	}
 	h.basePort = w.BasePort
 	h.tables = w.Tables
+	h.lightning = w.Lightning
 	if err := h.SendCluster(ctx); err != nil {
 		c.CloseNow()
 		return nil, err
@@ -478,6 +503,13 @@ func (h *Host) handle(m request) {
 		body, err = h.describeProducers(m.NodeID, m.Body)
 	case "writeTxnMarkers":
 		body, err = h.writeTxnMarkers(m.NodeID, m.Body)
+	case "lightning.query":
+		h.mu.Lock()
+		f := h.lightningAnswer
+		h.mu.Unlock()
+		if f != nil {
+			body = f(m.Body)
+		}
 	default:
 		return
 	}

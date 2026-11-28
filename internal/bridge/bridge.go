@@ -5,6 +5,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +13,12 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monedula-dev/monedula-sim-bridge/internal/brokersrv"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
+	"github.com/monedula-dev/monedula-sim-bridge/internal/lightning"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
 )
@@ -51,6 +54,16 @@ type Options struct {
 	// TablesMaxBytes caps the table mirror; 0 means the default (256 MiB),
 	// negative no cap.
 	TablesMaxBytes int64
+
+	// NoLightning keeps the Lightning query API closed and welcome without
+	// "lightning" (--no-lightning); NoTables does too.
+	NoLightning bool
+	// LightningPort is the Lightning query API's port on 127.0.0.1; 0 picks
+	// a free one.
+	LightningPort int
+	// Lightning tunes the Lightning API's waits (tests); zero values are
+	// the defaults. Its Query and Unavailable are set by New.
+	Lightning lightning.Options
 }
 
 // Bridge is a configured, bound bridge. Call Run once.
@@ -63,6 +76,11 @@ type Bridge struct {
 	// NoTables).
 	mirror *tables.Mirror
 	tables *tables.Server
+	// lightning serves Lightning Tables' query API (nil with NoTables or
+	// NoLightning); hostLightning is set once the paired host sent a
+	// lightning.tables message (it serves Lightning Tables).
+	lightning     *lightning.Server
+	hostLightning atomic.Bool
 
 	// applyMu orders cluster applies against the unpair cleanup.
 	applyMu sync.Mutex
@@ -80,7 +98,7 @@ func New(opts Options) (*Bridge, error) {
 		return nil, err
 	}
 	link := hostlink.New(hostlink.Options{Code: opts.Code, BridgeVersion: opts.Version, BasePort: opts.BasePort, Tick: opts.Tick, Now: time.Now,
-		Tables: !opts.NoTables})
+		Tables: !opts.NoTables, Lightning: !opts.NoTables && !opts.NoLightning})
 	rl := relay.New(link)
 	srv := brokersrv.New(brokersrv.Options{
 		BasePort: opts.BasePort,
@@ -105,6 +123,9 @@ func New(opts Options) (*Bridge, error) {
 			}
 		})
 	}
+	if !opts.NoTables && !opts.NoLightning {
+		b.wireLightning(log)
+	}
 	// The served topics' ids, as each cluster message lists them.
 	link.OnTopics(func(ts []hostlink.TopicID) {
 		m := make(map[string]string, len(ts))
@@ -125,8 +146,72 @@ func New(opts Options) (*Bridge, error) {
 		if b.mirror != nil {
 			b.mirror.Drop()
 		}
+		b.hostLightning.Store(false)
 	})
 	return b, nil
+}
+
+// wireLightning builds the Lightning query API: each statement goes to the
+// host as a lightning.query request; the listener opens once a paired host
+// lists a Lightning Table.
+func (b *Bridge) wireLightning(log io.Writer) {
+	api := b.opts.Lightning
+	hostTimeout := api.HostTimeout
+	if hostTimeout <= 0 {
+		hostTimeout = lightning.DefaultHostTimeout
+	}
+	api.Query = func(ctx context.Context, clientID string, q lightning.HostQuery) (json.RawMessage, error) {
+		body, err := json.Marshal(q)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := b.link.Request(ctx, hostlink.RequestMessage{API: hostlink.APILightningQuery, ClientID: clientID,
+			ExpectResponse: true, Body: body}, hostTimeout)
+		switch {
+		case errors.Is(err, hostlink.ErrNoHost):
+			return nil, lightning.ErrNoHost
+		case errors.Is(err, hostlink.ErrTimeout):
+			return nil, lightning.ErrTimeout
+		}
+		return raw, err
+	}
+	api.Unavailable = func() string {
+		switch {
+		case !b.link.Paired():
+			return "No simulator tab is paired with the bridge."
+		case !b.hostLightning.Load():
+			return "The paired simulator tab serves no Lightning Tables (an older playground, or the feature is off)."
+		}
+		return ""
+	}
+	b.lightning = lightning.NewServer(lightning.ServerOptions{Port: b.opts.LightningPort, API: api})
+	b.link.OnLightning(func(typ string, data []byte) {
+		if typ != hostlink.TypeLightningTables {
+			return
+		}
+		var m struct {
+			Tables []string `json:"tables"`
+		}
+		if json.Unmarshal(data, &m) != nil {
+			return
+		}
+		b.hostLightning.Store(true)
+		if len(m.Tables) == 0 || b.lightning.IsOpen() {
+			return
+		}
+		if err := b.lightning.Open(); err != nil {
+			fmt.Fprintf(log, "monedula-sim-bridge: Lightning listener: %v\n", err)
+		}
+	})
+}
+
+// LightningAddr is the Lightning query API's address, "" while it is closed
+// (or with NoTables or NoLightning).
+func (b *Bridge) LightningAddr() string {
+	if b.lightning == nil {
+		return ""
+	}
+	return b.lightning.Addr()
 }
 
 // connEvents passes connection events to the host link and tells the relay
@@ -187,6 +272,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 	b.srv.Close()
 	if b.tables != nil {
 		b.tables.Close()
+	}
+	if b.lightning != nil {
+		b.lightning.Close()
 	}
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil

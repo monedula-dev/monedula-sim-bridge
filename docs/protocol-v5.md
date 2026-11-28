@@ -106,7 +106,8 @@ Object storage unavailable: every S3 read answers 503.
   rest namespace levels; a name without a dot is in namespace `default`.
   `loadTable`'s `config` and its one `storage-credentials` entry (prefix
   `s3://monedula-sim/`) carry `s3.endpoint`, `s3.path-style-access=true`,
-  `s3.region=us-east-1` and the dummy keys `sim`/`sim`.
+  `s3.region=us-east-1`, `client.region=us-east-1` (the Java FileIO's
+  name for it) and the dummy keys `sim`/`sim`.
 - **Errors**: every write route (any method but GET and HEAD) answers 403
   `ForbiddenException`, also while the catalog is down; while the
   simulator's catalog is down or no host is paired, every read route answers
@@ -117,7 +118,11 @@ Object storage unavailable: every S3 read answers 503.
   path-style: `GET` (with a single `Range`: 206 and `Content-Range`) and
   `HEAD` of a key from memory, any signature accepted. `NoSuchKey`,
   `NoSuchBucket` (404), `InvalidRange` (416), `ServiceUnavailable` (503),
-  `NotImplemented` (501) for listing and every write.
+  `NotImplemented` (501) for listing. Every write (`PUT`, `POST`, `DELETE`)
+  answers 403 `AccessDenied` with the catalog's write refusal for the table
+  whose location holds the key ("Access Denied: " and the 403 message
+  above), so an engine's `INSERT`, which uploads its data files before it
+  commits, fails with the words the catalog would give.
 - **Paths**: table location `s3://monedula-sim/g<generation>/<ns>/<table>`;
   `metadata/<version, 5 digits>-<uuid>.metadata.json` (the uuid is derived
   from the table UUID and the version, since `tables.version` does not carry

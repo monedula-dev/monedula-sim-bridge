@@ -1,6 +1,7 @@
 package tables
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"net/http"
@@ -12,9 +13,17 @@ import (
 // The read-only S3 subset (spec 6.8): GET with and without Range and HEAD on
 // /<bucket>/<key>, path-style, from memory. Any signature is accepted. Error
 // codes and bodies follow AWS's S3 error responses: NoSuchKey and
-// NoSuchBucket (404), InvalidRange (416), AccessDenied (403),
-// NotImplemented (501, every write and ListObjectsV2), ServiceUnavailable
-// (503, a modelled object storage outage).
+// NoSuchBucket (404), InvalidRange (416), AccessDenied (403, also every
+// write), NotImplemented (501, ListObjectsV2), ServiceUnavailable (503, a
+// modelled object storage outage).
+//
+// Writes (PUT, POST, DELETE) answer 403 AccessDenied with the catalog's write
+// refusal for the table whose location holds the key: an engine's INSERT
+// uploads its data files before it commits, so this is the refusal it
+// reports, and it names the table's writer as the catalog's 403 does (spec
+// 7.3). A key under no served table gets the catalog's general refusal. A
+// real bucket behind read-only credentials (Tableflow's vended ones) answers
+// the same code.
 
 // S3 serves the mirror's files.
 type S3 struct {
@@ -42,6 +51,10 @@ func (s *S3) writeError(w http.ResponseWriter, r *http.Request, status int, code
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(status)
 	b, _ := xml.Marshal(s3Error{Code: code, Message: msg, Key: key, BucketName: bucket, Resource: r.URL.Path, RequestID: id})
+	// encoding/xml escapes quotes in text too; element text needs only &, <
+	// and > escaped, and DuckDB's httpfs shows the message without decoding
+	// entities ("The simulator&#39;s catalog ..."), so the quotes go out as is.
+	b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte("&#39;"), []byte("'")), []byte("&#34;"), []byte(`"`))
 	w.Write([]byte(xml.Header))
 	w.Write(b)
 }
@@ -53,12 +66,12 @@ func (s *S3) refuse(w http.ResponseWriter, r *http.Request, msg string) {
 func (s *S3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	bucket, key, _ := strings.Cut(path, "/")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		s.writeError(w, r, http.StatusNotImplemented, "NotImplemented", "The bridge's object store is read-only: only GET and HEAD of an object are implemented.", bucket, key)
-		return
-	}
 	if bucket != Bucket {
 		s.writeError(w, r, http.StatusNotFound, "NoSuchBucket", "The specified bucket does not exist", bucket, "")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		s.writeError(w, r, http.StatusForbidden, "AccessDenied", "Access Denied: "+writeRefusal(s.tableOf(key)), bucket, key)
 		return
 	}
 	if key == "" {
@@ -108,6 +121,17 @@ func (s *S3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && n > 0 {
 		w.Write(data[start : end+1])
 	}
+}
+
+// tableOf is the served table whose location holds key, or nil.
+func (s *S3) tableOf(key string) *ServedTable {
+	for _, t := range s.mirror.Tables() {
+		loc, _, found := strings.Cut(strings.TrimPrefix(t.MetadataLocation, "s3://"+Bucket+"/"), "/metadata/")
+		if found && strings.HasPrefix(key, loc+"/") {
+			return t
+		}
+	}
+	return nil
 }
 
 type rangeKind int

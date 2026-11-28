@@ -134,21 +134,27 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // refuseWrite answers every write route 403 (spec 7.3): the catalog is
 // read-only, naming the table's writer when the route names a table.
 func (c *Catalog) refuseWrite(w http.ResponseWriter, r *http.Request, segs []string) {
-	msg := "The simulator's catalog is read-only on the bridge (simulator choice)."
+	var t *ServedTable
 	if len(segs) >= 4 && segs[0] == "namespaces" && segs[2] == "tables" {
-		if t := c.find(namespaceOf(segs[1]), segs[3]); t != nil {
-			if t.Writer == "tableflow" {
-				msg = tableflowRefusal
-			} else {
-				who, ok := writerNames[t.Writer]
-				if !ok {
-					who = t.Writer
-				}
-				msg = "The simulator's catalog is read-only on the bridge (simulator choice): " + t.Name + " is written by " + who + "."
-			}
-		}
+		t = c.find(namespaceOf(segs[1]), segs[3])
 	}
-	writeError(w, r, http.StatusForbidden, "ForbiddenException", msg)
+	writeError(w, r, http.StatusForbidden, "ForbiddenException", writeRefusal(t))
+}
+
+// writeRefusal is the message of a refused write to table t (nil: a write
+// that names no served table). The catalog and the S3 subset give the same.
+func writeRefusal(t *ServedTable) string {
+	if t == nil {
+		return "The simulator's catalog is read-only on the bridge (simulator choice)."
+	}
+	if t.Writer == "tableflow" {
+		return tableflowRefusal
+	}
+	who, ok := writerNames[t.Writer]
+	if !ok {
+		who = t.Writer
+	}
+	return "The simulator's catalog is read-only on the bridge (simulator choice): " + t.Name + " is written by " + who + "."
 }
 
 func (c *Catalog) find(ns []string, table string) *ServedTable {
@@ -242,12 +248,16 @@ func (c *Catalog) listTables(w http.ResponseWriter, r *http.Request, ns []string
 
 // StorageConfig is the loadTable config pointing clients at the S3 subset:
 // path-style, a fixed region and dummy credentials (the endpoint accepts any
-// signature).
+// signature). The region goes under both names: PyIceberg reads s3.region,
+// the Java FileIO (Spark, Trino's REST catalog, Flink) reads client.region
+// and otherwise asks the AWS SDK's provider chain, which fails off EC2
+// ("Unable to load region from any of the providers in the chain").
 func StorageConfig(endpoint string) map[string]string {
 	return map[string]string{
 		"s3.endpoint":          endpoint,
 		"s3.path-style-access": "true",
 		"s3.region":            "us-east-1",
+		"client.region":        "us-east-1",
 		"s3.access-key-id":     "sim",
 		"s3.secret-access-key": "sim",
 	}

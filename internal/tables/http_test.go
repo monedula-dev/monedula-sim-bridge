@@ -2,6 +2,7 @@ package tables
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"net/http"
 	"strings"
@@ -115,10 +116,11 @@ func TestCatalogReadRoutes(t *testing.T) {
 	if resp.StatusCode != 200 || json.Unmarshal(b, &lt) != nil {
 		t.Fatalf("loadTable: %d %s", resp.StatusCode, b)
 	}
-	if lt.Config["s3.endpoint"] != r.s3Base || lt.Config["s3.path-style-access"] != "true" || lt.Config["s3.access-key-id"] != "sim" {
+	if lt.Config["s3.endpoint"] != r.s3Base || lt.Config["s3.path-style-access"] != "true" || lt.Config["s3.access-key-id"] != "sim" ||
+		lt.Config["s3.region"] != "us-east-1" || lt.Config["client.region"] != "us-east-1" {
 		t.Errorf("config %v", lt.Config)
 	}
-	if len(lt.Creds) != 1 || lt.Creds[0].Prefix != "s3://monedula-sim/" || lt.Creds[0].Config["s3.endpoint"] != r.s3Base {
+	if len(lt.Creds) != 1 || lt.Creds[0].Prefix != "s3://monedula-sim/" || lt.Creds[0].Config["s3.endpoint"] != r.s3Base || lt.Creds[0].Config["client.region"] != "us-east-1" {
 		t.Errorf("storage-credentials %+v", lt.Creds)
 	}
 	if !strings.HasPrefix(lt.Location, "s3://monedula-sim/g1/lkc-sim/orders/metadata/00003-") {
@@ -274,10 +276,42 @@ func TestS3Subset(t *testing.T) {
 	if resp, _ = r.do("GET", r.s3Base+"/other/x", nil); resp.StatusCode != 404 {
 		t.Errorf("other bucket: %d", resp.StatusCode)
 	}
-	for _, c := range []struct{ m, u string }{{"GET", r.s3Base + "/monedula-sim?list-type=2"}, {"PUT", url}, {"DELETE", url}, {"POST", url}} {
-		if resp, b = r.do(c.m, c.u, nil); resp.StatusCode != 501 || !strings.Contains(string(b), "NotImplemented") {
+	if resp, b = r.do("GET", r.s3Base+"/monedula-sim?list-type=2", nil); resp.StatusCode != 501 || !strings.Contains(string(b), "NotImplemented") {
+		t.Errorf("list: %d %s", resp.StatusCode, b)
+	}
+	// Writes: 403 AccessDenied with the catalog's refusal for the table whose
+	// location holds the key (an engine's INSERT uploads its data file first).
+	if writeRefusal(st) != "The simulator's catalog is read-only on the bridge (simulator choice): aiven.clicks is written by Aiven Iceberg Topics." {
+		t.Fatalf("the rig's first table: refusal %q", writeRefusal(st))
+	}
+	var tf *ServedTable
+	for _, x := range r.m.Tables() {
+		if x.Writer == "tableflow" {
+			tf = x
+		}
+	}
+	if tf == nil {
+		t.Fatal("the rig has no Tableflow table")
+	}
+	dataKey := r.s3Base + "/" + strings.TrimPrefix(strings.SplitN(tf.MetadataLocation, "/metadata/", 2)[0], "s3://") + "/data/new.parquet"
+	for _, c := range []struct{ m, u, want string }{
+		{"PUT", url, writeRefusal(st)},
+		{"PUT", dataKey, tableflowRefusal},
+		{"POST", dataKey + "?uploads", tableflowRefusal},
+		{"DELETE", url, writeRefusal(st)},
+		{"POST", r.s3Base + "/monedula-sim?delete", writeRefusal(nil)},
+		{"PUT", r.s3Base + "/monedula-sim/g1/elsewhere/x.parquet", writeRefusal(nil)},
+	} {
+		resp, b = r.do(c.m, c.u, nil)
+		var e s3Error
+		// The raw body carries the quote as is (DuckDB shows it undecoded).
+		if resp.StatusCode != 403 || xml.Unmarshal(b, &e) != nil || e.Code != "AccessDenied" || e.Message != "Access Denied: "+c.want ||
+			!strings.Contains(string(b), "<Message>Access Denied: "+c.want+"</Message>") {
 			t.Errorf("%s %s: %d %s", c.m, c.u, resp.StatusCode, b)
 		}
+	}
+	if resp, _ = r.do("PUT", r.s3Base+"/other/x", nil); resp.StatusCode != 404 {
+		t.Errorf("write to another bucket: %d", resp.StatusCode)
 	}
 	r.h.Storage(true)
 	applyAll(t, r.m, r.h.Drain())

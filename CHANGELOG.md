@@ -27,7 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `parquet-go/parquet-go` (Apache-2.0) and `twmb/avro` (MIT). A write to a
   table names its writer: the Iceberg Kafka Connect sink, Confluent
   Tableflow, Redpanda Iceberg Topics, Aiven Iceberg Topics or StreamNative
-  Ursa's compaction service.
+  Ursa's compaction service; so does an upload to the S3 subset (403
+  `AccessDenied`), the step where an engine's `INSERT` stops. `loadTable`
+  hands out the region as `s3.region` and `client.region` (the Java FileIO's
+  name: Spark and Trino need it).
 
 ## [1.0.1] - 2026-11-30
 

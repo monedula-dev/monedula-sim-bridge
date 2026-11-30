@@ -1,4 +1,4 @@
-# Runs on a version tag (v0.10.0, ...): a preflight on Linux and Windows, then
+# Runs on a version tag (v1.0.0, ...): a preflight on Linux and Windows, then
 # GoReleaser builds, signs (cosign keyless) and attaches SBOMs, and creates a
 # draft GitHub release. Same pattern as monedula-acl-rbac-converter.
 name: release

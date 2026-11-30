@@ -22,8 +22,8 @@ builds:
       - amd64
       - arm64
     ldflags:
-      # The tag without its "v" (v0.10.0 -> 0.10.0): `--version` prints
-      # "monedula-sim-bridge 0.10.0", as the website docs show.
+      # The tag without its "v" (v1.0.0 -> 1.0.0): `--version` prints
+      # "monedula-sim-bridge 1.0.0", as the website docs show.
       - -s -w -X main.version={{ .Version }}
 
 archives:

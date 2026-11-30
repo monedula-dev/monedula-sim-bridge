@@ -18,10 +18,10 @@ import (
 )
 
 // version is stamped by release builds (GoReleaser: -ldflags
-// "-X main.version=0.10.0", the tag without its "v").
+// "-X main.version=1.0.0", the tag without its "v").
 var version = "dev"
 
-// buildVersion is the stamped version or, for a `go install ...@v0.10.0`
+// buildVersion is the stamped version or, for a `go install ...@v1.0.0`
 // build, the module version the Go toolchain recorded (without its "v");
 // "dev" otherwise.
 func buildVersion() string {

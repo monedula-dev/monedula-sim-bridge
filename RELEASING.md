@@ -9,7 +9,7 @@ signs anything.
 
 On a clean, green `main`:
 
-1. **Pick the version** (semver, tagged with a `v`: `v0.10.0`).
+1. **Pick the version** (semver, tagged with a `v`: `v1.0.0`).
 2. **Stamp the CHANGELOG.** Rename `## [Unreleased]` to
    `## [X.Y.Z] - YYYY-MM-DD` and add a fresh empty `## [Unreleased]` above it.
 3. **Check SECURITY.md's supported release line** (`X.Y.x`) agrees.

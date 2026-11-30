@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `go install ...@v1.0.0` build printed `dev` as its version (in
   `--version`, the start banner and the version sent to the playground); it
   now prints the module version. The release archives were not affected.
+- `go.mod` retracts v1.0.0, so `go install ...@latest` skips it and a request
+  for it by name warns.
 
 ## [1.0.0] - 2026-11-30
 

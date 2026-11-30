@@ -12,3 +12,6 @@ require (
 	github.com/twmb/franz-go/pkg/kadm v1.20.0
 	github.com/twmb/franz-go/pkg/kmsg v1.15.1
 )
+
+// A go install build of v1.0.0 prints "dev" as its version; use v1.0.1.
+retract v1.0.0

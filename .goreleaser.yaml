@@ -1,0 +1,83 @@
+# GoReleaser config for monedula-sim-bridge, on the same pattern as
+# monedula-acl-rbac-converter: signed checksums (cosign keyless), an SBOM per
+# archive, and a draft release a maintainer reviews before publishing.
+# Run by .github/workflows/release.yml on a v* tag; see RELEASING.md.
+# Check it locally with `goreleaser check`, or dry-run a build with
+# `goreleaser release --snapshot --clean`.
+version: 2
+
+project_name: monedula-sim-bridge
+
+builds:
+  - id: monedula-sim-bridge
+    main: ./cmd/monedula-sim-bridge
+    binary: monedula-sim-bridge
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      # The tag without its "v" (v0.10.0 -> 0.10.0): `--version` prints
+      # "monedula-sim-bridge 0.10.0", as the website docs show.
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: monedula-sim-bridge
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - CHANGELOG.md
+      - LICENSE
+      - SECURITY.md
+      - docs/*
+
+checksum:
+  name_template: "checksums.txt"
+
+# SBOM generated per archive via Syft: an unsigned `<archive>.sbom.json` next
+# to each archive. Scan it with `grype sbom:<archive>.sbom.json`.
+sboms:
+  - artifacts: archive
+
+# Cosign keyless signing via GitHub OIDC (the workflow's id-token permission).
+# Verify with:
+#   cosign verify-blob \
+#     --certificate-identity-regexp '^https://github.com/monedula-dev/.*' \
+#     --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+#     --signature checksums.txt.sig --certificate checksums.txt.pem \
+#     checksums.txt
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    # Without `certificate`, ${certificate} expands to "" and no .pem ships.
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--output-signature=${signature}"
+      - "--output-certificate=${certificate}"
+      - "${artifact}"
+      - "--yes"
+    output: true
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: monedula-dev
+    name: monedula-sim-bridge
+  prerelease: auto
+  draft: true
+  header: |
+    Full release notes: see the
+    [CHANGELOG]({{ .GitURL }}/blob/{{ .Tag }}/CHANGELOG.md), and the
+    [docs](https://monedula.dev/flock/docs/sim-bridge/) for install and use.

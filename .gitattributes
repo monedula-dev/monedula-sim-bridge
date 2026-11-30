@@ -1,0 +1,15 @@
+# Default: let git handle text/binary detection.
+* text=auto
+
+# Go source and modules: LF everywhere (matches gofmt; without this a Windows
+# checkout shows every file as unformatted).
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+
+# YAML and JSON: LF everywhere. CI YAML is parsed on Linux runners regardless
+# of where it was authored.
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.sh text eol=lf

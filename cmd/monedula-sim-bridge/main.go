@@ -44,6 +44,9 @@ const (
 )
 
 func main() {
+	// A `go install` build has no stamp: resolve the module version once, so
+	// --version, the start banner and the playground all see it.
+	version = buildVersion()
 	wsPort := flag.Int("ws-port", 19190, "WebSocket port for the simulator tab (127.0.0.1 only)")
 	basePort := flag.Int("base-port", 19092, "first client port; broker N listens on base-port+N-1 (127.0.0.1 only)")
 	tickMs := flag.Int("tick-ms", 1200, "tick interval in ms, 50..1200: the sim time one tick stands for (shorter ticks answer requests sooner; for tests with the headless host)")

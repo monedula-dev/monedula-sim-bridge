@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+
+- A `go install ...@v1.0.0` build printed `dev` as its version (in
+  `--version`, the start banner and the version sent to the playground); it
+  now prints the module version. The release archives were not affected.
+
 ## [1.0.0] - 2026-11-30
 
 The first release.

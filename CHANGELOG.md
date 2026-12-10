@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Built with Go 1.27.5 (`toolchain` in `go.mod`), which has security fixes
+  in `net/http`, `encoding/json`, `mime` and `mime/multipart`.
+- Dependency updates: `twmb/franz-go` v1.22.4 with `pkg/kmsg` v1.15.3 and
+  `pkg/kadm` v1.20.1 (security fixes: a field too long for its length
+  prefix is refused instead of encoded with a wrapped length),
+  `klauspost/compress` v1.20.5, `pierrec/lz4/v4` v4.1.35 and
+  `coder/websocket` v1.8.16.
+
 ## [1.0.1] - 2026-11-30
 
 ### Fixed

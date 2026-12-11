@@ -73,8 +73,8 @@ files, manifests, manifest lists, `metadata.json`) and swaps the table's
 pointer only when every file is stored. A version that names a file the
 host never sent, or that cannot be encoded, is refused (logged) and the
 previous version stays served. `writer` (`connectSink`, `tableflow`,
-`redpandaIceberg`, `aivenIceberg`, absent for the table client) picks the
-write refusal text.
+`redpandaIceberg`, `aivenIceberg`, `ursaTables`, absent for the table
+client) picks the write refusal text.
 
 ```json
 {"type":"tables.catalog","generation":3,"down":false,"tables":["lkc-sim.orders","redpanda.orders"]}

@@ -2,14 +2,14 @@
 // apache/iceberg-go through the bridge's own REST catalog and S3 subset.
 // It is a separate module so iceberg-go and its dependencies never reach
 // the bridge binary.
-module github.com/monedula-dev/monedula-sim-bridge/verify
+module github.com/monedula-dev/monedula-sim-bridge/v2/verify
 
 go 1.26.0
 
 require (
 	github.com/apache/arrow-go/v18 v18.8.0
 	github.com/apache/iceberg-go v0.7.0
-	github.com/monedula-dev/monedula-sim-bridge v0.0.0
+	github.com/monedula-dev/monedula-sim-bridge/v2 v2.0.0
 )
 
 require (
@@ -90,4 +90,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/monedula-dev/monedula-sim-bridge => ../
+replace github.com/monedula-dev/monedula-sim-bridge/v2 => ../

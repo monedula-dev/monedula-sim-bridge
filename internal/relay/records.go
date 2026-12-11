@@ -7,7 +7,7 @@ import (
 	"hash/crc32"
 	"math"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/compress"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/compress"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 

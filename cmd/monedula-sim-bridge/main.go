@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/bridge"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/lightning"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/pairing"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/bridge"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/lightning"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/pairing"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables"
 )
 
 // version is stamped by release builds (GoReleaser: -ldflags

@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables"
 )
 
 // ServerOptions configures the Lightning listener.

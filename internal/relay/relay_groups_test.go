@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/hostlink"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 

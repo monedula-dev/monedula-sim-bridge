@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/fakehost"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/fakehost"
 )
 
 func postQuery(t *testing.T, addr, body string) (int, string) {

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/brokersrv"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/brokersrv"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/hostlink"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/relay"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 

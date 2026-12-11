@@ -11,7 +11,7 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kmsg"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/order"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/order"
 )
 
 // maxFrame is the largest request frame accepted; larger closes the conn.

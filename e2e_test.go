@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/bridge"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/fakehost"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/bridge"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/fakehost"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/relay"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"

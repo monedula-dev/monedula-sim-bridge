@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/fakehost"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables/tablestest"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/fakehost"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables/tablestest"
 )
 
 func runBridge(t *testing.T, opts Options) *Bridge {

@@ -12,7 +12,7 @@ import (
 	"github.com/parquet-go/parquet-go"
 	"github.com/twmb/avro/ocf"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables/tablestest"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables/tablestest"
 )
 
 func applyAll(t *testing.T, m *Mirror, msgs [][]byte) {

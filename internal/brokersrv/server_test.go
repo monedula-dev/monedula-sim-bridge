@@ -18,7 +18,7 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kmsg"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/order"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/order"
 )
 
 type evClient struct{ connID, clientID, name, version string }

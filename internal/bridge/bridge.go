@@ -16,11 +16,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/brokersrv"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/lightning"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/brokersrv"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/hostlink"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/lightning"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/relay"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables"
 )
 
 var (

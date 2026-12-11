@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/order"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/order"
 )
 
 var (

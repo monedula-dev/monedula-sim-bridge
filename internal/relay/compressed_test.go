@@ -11,7 +11,7 @@ import (
 
 	"github.com/klauspost/compress/s2"
 	"github.com/klauspost/compress/zstd"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/compress"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/compress"
 	"github.com/pierrec/lz4/v4"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )

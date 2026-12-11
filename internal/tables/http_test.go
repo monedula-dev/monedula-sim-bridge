@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables/tablestest"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables/tablestest"
 )
 
 type rig struct {

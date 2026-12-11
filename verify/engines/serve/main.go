@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"strconv"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables/tablestest"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables/tablestest"
 )
 
 func main() {

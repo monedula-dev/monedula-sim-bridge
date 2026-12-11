@@ -1,4 +1,4 @@
-module github.com/monedula-dev/monedula-sim-bridge
+module github.com/monedula-dev/monedula-sim-bridge/v2
 
 go 1.26.0
 
@@ -25,5 +25,5 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-// A go install build of v1.0.0 prints "dev" as its version; use v1.0.1.
-retract v1.0.0
+// The v1.0.0 retraction belongs to the v1 module path and stays in effect
+// from its go.mod at v1.0.1; a retract here would name /v2 versions only.

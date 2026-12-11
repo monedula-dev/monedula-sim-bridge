@@ -19,8 +19,8 @@ import (
 	_ "github.com/apache/iceberg-go/io/gocloud/s3"
 	"github.com/apache/iceberg-go/table"
 
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
-	"github.com/monedula-dev/monedula-sim-bridge/internal/tables/tablestest"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables"
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/tables/tablestest"
 )
 
 func serve(t *testing.T, h *tablestest.Host) (*tables.Mirror, *rest.Catalog) {

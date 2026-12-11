@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-11
+
+### Changed
+
+- **Breaking:** the Go module path is now
+  `github.com/monedula-dev/monedula-sim-bridge/v2`, as semantic import
+  versioning requires for a v2 release. Install with
+  `go install github.com/monedula-dev/monedula-sim-bridge/v2/cmd/monedula-sim-bridge@latest`;
+  the old path keeps resolving to 1.0.x. The release archives are unchanged
+  in name and layout.
+- Built with Go 1.27.5 (`toolchain` in `go.mod`), which has security fixes
+  in `net/http`, `encoding/json`, `mime` and `mime/multipart`.
+- Dependency updates: `twmb/franz-go` v1.22.4 with `pkg/kmsg` v1.15.3 and
+  `pkg/kadm` v1.20.1 (security fixes: a field too long for its length
+  prefix is refused instead of encoded with a wrapped length),
+  `klauspost/compress` v1.20.5, `pierrec/lz4/v4` v4.1.35 and
+  `coder/websocket` v1.8.16.
+
 ### Added
 
 - Tables (protocol v5, negotiated: a host's `hello` keeps
@@ -52,16 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is paired or the tab serves no Lightning Tables; the Host and Origin
   checks of the table listeners. Not emulated: `ARROW_STREAM` (400), HTTPS
   (Confluent's JDBC driver needs it), authentication and rate limits.
-
-### Changed
-
-- Built with Go 1.27.5 (`toolchain` in `go.mod`), which has security fixes
-  in `net/http`, `encoding/json`, `mime` and `mime/multipart`.
-- Dependency updates: `twmb/franz-go` v1.22.4 with `pkg/kmsg` v1.15.3 and
-  `pkg/kadm` v1.20.1 (security fixes: a field too long for its length
-  prefix is refused instead of encoded with a wrapped length),
-  `klauspost/compress` v1.20.5, `pierrec/lz4/v4` v4.1.35 and
-  `coder/websocket` v1.8.16.
 
 ## [1.0.1] - 2026-11-30
 

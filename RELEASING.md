@@ -30,7 +30,7 @@ The release workflow creates a **draft** release with signed checksums,
 
 ## After publishing
 
-- `go install github.com/monedula-dev/monedula-sim-bridge/cmd/monedula-sim-bridge@vX.Y.Z`
+- `go install github.com/monedula-dev/monedula-sim-bridge/v2/cmd/monedula-sim-bridge@vX.Y.Z`
   and `--version` print the new version.
 - Move the website's version references (the Flock registry entry, the
   sim-bridge docs and their tests) to the new version.

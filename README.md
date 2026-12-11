@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/monedula-dev/monedula-sim-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/monedula-dev/monedula-sim-bridge/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/monedula-dev/monedula-sim-bridge)](https://github.com/monedula-dev/monedula-sim-bridge/releases)
-[![Go Reference](https://pkg.go.dev/badge/github.com/monedula-dev/monedula-sim-bridge.svg)](https://pkg.go.dev/github.com/monedula-dev/monedula-sim-bridge)
+[![Go Reference](https://pkg.go.dev/badge/github.com/monedula-dev/monedula-sim-bridge/v2.svg)](https://pkg.go.dev/github.com/monedula-dev/monedula-sim-bridge/v2)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 A small local program that lets stock Apache Kafka® clients (the console tools, Java, Go and other client libraries) talk to the [Kafka Simulator](https://monedula.dev/kafka-simulator/) running in your browser, as if it were a real cluster.
@@ -17,8 +17,10 @@ A small local program that lets stock Apache Kafka® clients (the console tools,
 ## Install
 
 ```bash
-go install github.com/monedula-dev/monedula-sim-bridge/cmd/monedula-sim-bridge@latest
+go install github.com/monedula-dev/monedula-sim-bridge/v2/cmd/monedula-sim-bridge@latest
 ```
+
+Version 2 moved the module path to `github.com/monedula-dev/monedula-sim-bridge/v2`; the old path installs 1.0.x only.
 
 Prebuilt archives for Linux, macOS and Windows are on the [releases page](https://github.com/monedula-dev/monedula-sim-bridge/releases), with cosign-signed checksums and an SBOM per archive; [SECURITY.md](SECURITY.md) shows how to verify them.
 

@@ -31,7 +31,8 @@ We aim to acknowledge reports within 3 business days and ship a fix within
 ## Supported versions
 
 Only the latest released version is supported. Security fixes ship as patch
-releases under semver (the current release line is `1.0.x`).
+releases under semver (the current release line is `2.0.x`; `1.0.x` gets no
+further releases).
 
 ## Verifying a release
 

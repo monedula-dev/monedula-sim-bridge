@@ -373,6 +373,10 @@ func TestHostDisconnect(t *testing.T) {
 	}
 
 	// A fresh host pairs; the listeners reopen and producing works again.
+	// The listeners close inside the bridge's unpair cleanup, which keeps the
+	// pairing slot until it returns (R15b): pairing as soon as they refuse
+	// could be closed with "busy", so wait for the slot itself.
+	waitFor(t, "the pairing slot to be free", e.b.SlotFree)
 	e.host = pair(t, e.b.Addr())
 	for n := 1; n <= 3; n++ {
 		waitFor(t, "listener "+strconv.Itoa(n)+" to reopen", func() bool { return canDial(e.addr(n)) })

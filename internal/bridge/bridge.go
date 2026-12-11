@@ -158,3 +158,9 @@ func (b *Bridge) applyClusters(stop <-chan struct{}) {
 		}
 	}
 }
+
+// SlotFree reports whether a new host can pair now. After a host leaves, the
+// client listeners close inside the unpair cleanup and the pairing slot is
+// freed only once that cleanup returns (R15b), so a host that pairs as soon
+// as the listeners refuse can still be closed with 1008 "busy".
+func (b *Bridge) SlotFree() bool { return b.link.SlotFree() }

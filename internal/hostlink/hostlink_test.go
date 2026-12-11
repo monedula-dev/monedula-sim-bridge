@@ -101,11 +101,7 @@ func pair(t *testing.T, r *rig) *websocket.Conn {
 // still be refused with 1008 "busy".
 func waitSlotFree(t *testing.T, r *rig) {
 	t.Helper()
-	waitFor(t, func() bool {
-		r.link.mu.Lock()
-		defer r.link.mu.Unlock()
-		return !r.link.slotTaken()
-	})
+	waitFor(t, r.link.SlotFree)
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -649,6 +645,9 @@ func TestPairingSlotHeldWhileOnUnpairedRuns(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("OnUnpaired not called")
 	}
+	if r.link.Paired() || r.link.SlotFree() {
+		t.Fatalf("during OnUnpaired: Paired %v SlotFree %v, want false false", r.link.Paired(), r.link.SlotFree())
+	}
 
 	late, _, err := dial(t, r.url, "http://localhost:4321")
 	if err != nil {
@@ -659,6 +658,7 @@ func TestPairingSlotHeldWhileOnUnpairedRuns(t *testing.T) {
 	expectBusy(t, b)
 
 	close(release)
+	waitSlotFree(t, r) // the slot frees after the callback returns, not as it does
 	pair(t, r)
 }
 

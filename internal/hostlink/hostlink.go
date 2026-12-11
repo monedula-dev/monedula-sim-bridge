@@ -121,6 +121,16 @@ func (l *Link) Paired() bool {
 	return l.sess != nil
 }
 
+// SlotFree reports whether a new host can pair now: none is paired and a
+// departed host's unpair, OnUnpaired callbacks included, has finished.
+// Paired turns false before that (R15b), so a hello sent between the two is
+// refused with 1008 "busy".
+func (l *Link) SlotFree() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.slotTaken()
+}
+
 // Cluster delivers the host's cluster messages. The channel holds one message;
 // a newer one replaces an unread older one, so the read loop never blocks.
 func (l *Link) Cluster() <-chan ClusterMessage { return l.cluster }

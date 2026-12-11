@@ -6,6 +6,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tables (protocol v5, negotiated: a host's `hello` keeps
+  `protocolVersion` 4 and offers `maxProtocolVersion` 5; the bridge pairs at
+  5 with `"tables": true`, else at 4 exactly as before). The host pushes its
+  Apache Iceberg tables (`tables.reset`, `tables.files`, `tables.version`,
+  `tables.catalog`, `tables.gone`, `tables.storage`, `docs/protocol-v5.md`)
+  and the bridge encodes real files from them, id for id: `metadata.json`
+  (format v2 and v3), Avro manifest lists and manifests with field ids and
+  the required header metadata, Parquet data, position delete and equality
+  delete files with field ids, Puffin deletion vectors, real sizes. It
+  serves them read-only on 127.0.0.1: an Iceberg REST catalog
+  (`--catalog-port`, default 19181; 503 while the simulator's catalog is
+  down or no tab is paired, 403 on every write) and an S3-compatible subset
+  from memory (`--s3-port`, default 19182; GET with Range, HEAD). Only
+  `Host` 127.0.0.1 or localhost is accepted and any request with an
+  `Origin` header is refused. `--no-tables` turns it all off;
+  `--tables-max-bytes` caps the mirror (256 MiB). New dependencies:
+  `parquet-go/parquet-go` (Apache-2.0) and `twmb/avro` (MIT). A write to a
+  table names its writer: the Iceberg Kafka Connect sink, Confluent
+  Tableflow, Redpanda Iceberg Topics, Aiven Iceberg Topics or StreamNative
+  Ursa's compaction service; so does an upload to the S3 subset (403
+  `AccessDenied`), the step where an engine's `INSERT` stops. `loadTable`
+  hands out the region as `s3.region` and `client.region` (the Java FileIO's
+  name: Spark and Trino need it).
+- Confluent Lightning Tables' query API, emulated (protocol v5, additive: a
+  version 5 welcome with `"tables": true` adds `"lightning": true`; the host
+  lists its Lightning Tables with `lightning.tables` and answers
+  `lightning.query` requests, `docs/protocol-v5.md`). On 127.0.0.1, plain
+  HTTP (`--lightning-port`, default 19184; `--no-lightning` or
+  `--no-tables` keeps it closed), opened once a paired host lists a
+  Lightning Table: `POST /query/v1` with Confluent's body (`catalog_name`,
+  `database_name`, `query`, `options.max_result_rows` 1-200,
+  `options.result_format` `JSON`), Basic auth accepted and not checked,
+  answered inline in Confluent's JSON result envelope (`api_version`,
+  `kind`, `result.schema.columns` with Flink types, `result.data` as
+  strings); `202 Accepted` with a statement id and `Location` when the tab
+  takes over 10 s or the result is over 4 MiB, then `GET
+  /query/v1/jobs/{env}/{lkc}/{topic}/{statement_id}/status` (`RUNNING`,
+  `SUCCEEDED` with `result_urls`, `FAILED` with `FE_STATEMENT_FAILED`) and
+  the result from `/lightning-results/<id>.json`, which refuses an
+  `Authorization` header as cloud storage does. Errors in Confluent's
+  `errors` shape with an `X-Request-Id` on every response; 503 while no tab
+  is paired or the tab serves no Lightning Tables; the Host and Origin
+  checks of the table listeners. Not emulated: `ARROW_STREAM` (400), HTTPS
+  (Confluent's JDBC driver needs it), authentication and rate limits.
+
 ### Changed
 
 - Built with Go 1.27.5 (`toolchain` in `go.mod`), which has security fixes

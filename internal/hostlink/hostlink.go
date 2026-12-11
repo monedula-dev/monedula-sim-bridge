@@ -1,7 +1,8 @@
 // Package hostlink is the WebSocket server the engine host (the browser
 // simulator) connects to. It does the Origin check, the hello/welcome
-// handshake, sends ticks, relays requests with timeouts and reports
-// connection events. See docs/protocol-v4.md.
+// handshake, sends ticks, relays requests with timeouts, reports
+// connection events and hands the tables.* messages to the table mirror. See
+// docs/protocol-v4.md and, for tables, docs/protocol-v5.md.
 package hostlink
 
 import (
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +36,11 @@ const (
 	// preHelloReadLimit caps what an unauthenticated socket can make us
 	// buffer; a hello is well under 1 KiB.
 	preHelloReadLimit = 4 << 10
+	// tablesPrefix starts every table message type (protocol v5).
+	tablesPrefix = "tables."
+	// lightningPrefix starts every Lightning message type (protocol v5,
+	// additive).
+	lightningPrefix = "lightning."
 	// busyReason is the close reason for a second host while one is paired.
 	busyReason = "busy"
 )
@@ -54,6 +61,13 @@ type Options struct {
 	Tick time.Duration
 	// Now is kept for the plan's interface; this package does not use it.
 	Now func() time.Time
+	// Tables lets the bridge pair at version 5 with "tables": true when the
+	// host's hello offers maxProtocolVersion 5 (false: --no-tables).
+	Tables bool
+	// Lightning adds "lightning": true to a version 5 welcome: the bridge
+	// serves Lightning Tables' query API (false: --no-lightning or
+	// --no-tables).
+	Lightning bool
 }
 
 type result struct {
@@ -68,6 +82,10 @@ type session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	ticks  sync.WaitGroup
+	// version is the negotiated protocol version (4, or 5 with tables).
+	version int
+	// lightning: the welcome said "lightning" (version 5 only).
+	lightning bool
 }
 
 // Link is the bridge's side of the host WebSocket.
@@ -84,6 +102,10 @@ type Link struct {
 	// later response, so no request resolves a topic id the host no longer
 	// serves.
 	onTopics func([]TopicID)
+	// onTables gets every tables.* message, in the read loop, in order.
+	onTables func(typ string, data []byte)
+	// onLightning gets every lightning.* message, in the read loop, in order.
+	onLightning func(typ string, data []byte)
 	// unpairing is true while a departed host's OnUnpaired callbacks run;
 	// the pairing slot stays taken until they finish (R15b).
 	unpairing bool
@@ -149,6 +171,25 @@ func (l *Link) OnUnpaired(f func()) {
 func (l *Link) OnTopics(f func([]TopicID)) {
 	l.mu.Lock()
 	l.onTopics = f
+	l.mu.Unlock()
+}
+
+// OnTables registers the callback that gets every tables.* message (type
+// and raw JSON) in the read loop, in message order, before any later
+// message is read. Without one the messages are ignored.
+func (l *Link) OnTables(f func(typ string, data []byte)) {
+	l.mu.Lock()
+	l.onTables = f
+	l.mu.Unlock()
+}
+
+// OnLightning registers the callback that gets every lightning.* message
+// (type and raw JSON) from a host paired at version 5 whose welcome said
+// lightning, in the read loop, in message order. Without one the messages
+// are ignored.
+func (l *Link) OnLightning(f func(typ string, data []byte)) {
+	l.mu.Lock()
+	l.onLightning = f
 	l.mu.Unlock()
 }
 
@@ -362,9 +403,17 @@ func (l *Link) handshake(s *session) bool {
 		return false
 	}
 	l.sess = s
+	// Version 5 (tables) only when the host offers it and tables are on;
+	// otherwise version 4, exactly as before.
+	s.version = ProtocolVersion
+	if l.opts.Tables && hello.MaxProtocolVersion >= TablesProtocolVersion {
+		s.version = TablesProtocolVersion
+		s.lightning = l.opts.Lightning
+	}
 	// Welcome goes out under the lock so no request or conn event can overtake it.
-	ok := s.write(WelcomeMessage{Type: TypeWelcome, ProtocolVersion: ProtocolVersion,
-		BridgeVersion: l.opts.BridgeVersion, BasePort: l.opts.BasePort, TickMs: int(l.opts.Tick / time.Millisecond), ControlBatches: true})
+	ok := s.write(WelcomeMessage{Type: TypeWelcome, ProtocolVersion: s.version,
+		BridgeVersion: l.opts.BridgeVersion, BasePort: l.opts.BasePort, TickMs: int(l.opts.Tick / time.Millisecond), ControlBatches: true,
+		Tables: s.version >= TablesProtocolVersion, Lightning: s.lightning})
 	l.mu.Unlock()
 	if !ok {
 		l.unpair(s)
@@ -444,6 +493,25 @@ func (l *Link) readLoop(s *session) {
 			l.mu.Unlock()
 			if ok { // unknown or already timed out ids are dropped
 				ch <- result{body: m.Body}
+			}
+		default:
+			// tables.* only from a host paired at version 5.
+			if s.version >= TablesProtocolVersion && strings.HasPrefix(env.Type, tablesPrefix) {
+				l.mu.Lock()
+				f := l.onTables
+				l.mu.Unlock()
+				if f != nil {
+					f(env.Type, data)
+				}
+			}
+			// lightning.* only from a host whose welcome said lightning.
+			if s.lightning && strings.HasPrefix(env.Type, lightningPrefix) {
+				l.mu.Lock()
+				f := l.onLightning
+				l.mu.Unlock()
+				if f != nil {
+					f(env.Type, data)
+				}
 			}
 		}
 	}

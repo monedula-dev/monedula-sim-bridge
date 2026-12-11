@@ -36,7 +36,32 @@ bootstrap.servers=127.0.0.1:19092
 
 [Connect your first app](https://monedula.dev/flock/docs/sim-bridge/tutorials/connect-your-first-app/) walks through it.
 
-The bridge listens on 127.0.0.1 only, accepts the browser only from the simulator's own origins and with the pairing code, makes no outbound connections and writes no files ([Security](https://monedula.dev/flock/docs/sim-bridge/concepts/security/)). The WebSocket messages between the bridge and the simulator are specified in [docs/protocol-v4.md](docs/protocol-v4.md).
+The bridge listens on 127.0.0.1 only, accepts the browser only from the simulator's own origins and with the pairing code, makes no outbound connections and writes no files ([Security](https://monedula.dev/flock/docs/sim-bridge/concepts/security/)). The WebSocket messages between the bridge and the simulator are specified in [docs/protocol-v4.md](docs/protocol-v4.md), and the table additions of version 5 in [docs/protocol-v5.md](docs/protocol-v5.md).
+
+## Read the simulator's tables
+
+When the playground serves Apache Iceberg tables (a streamhouse setup), the bridge also serves them read-only to stock engines: an Iceberg REST catalog on `http://127.0.0.1:19181` and the tables' files from memory on an S3-compatible endpoint, `http://127.0.0.1:19182`. Both answer only requests addressed to `127.0.0.1` or `localhost` that carry no `Origin` header, so web pages cannot read them.
+
+```sql
+-- DuckDB
+ATTACH 'sim' AS lake (TYPE iceberg, ENDPOINT 'http://127.0.0.1:19181', AUTHORIZATION_TYPE 'none');
+SELECT count(*) FROM lake."lkc-sim".orders;
+```
+
+```python
+# PyIceberg
+from pyiceberg.catalog import load_catalog
+load_catalog("sim", type="rest", uri="http://127.0.0.1:19181").load_table(("lkc-sim", "orders")).scan().to_arrow()
+```
+
+`--catalog-port`, `--s3-port` and `--tables-max-bytes` (default 256 MiB) adjust them; `--no-tables` keeps them closed. Writes are refused. Byte sizes differ between the playground and the served files.
+
+When the playground has a Confluent Lightning Table (the Confluent Tableflow setup), the bridge also answers SQL in the shape of Confluent's Lightning Tables query API, over plain HTTP on `http://127.0.0.1:19184` (`--lightning-port`; `--no-lightning` keeps it closed). It is a simulator emulation: each statement goes to the tab, which answers with its Query tab's query on the frame it shows. Confluent's JDBC driver forces `https://` and cannot connect; curl and scripts can:
+
+```bash
+curl -X POST http://127.0.0.1:19184/query/v1 -H "Content-Type: application/json" -u sim:sim \
+  -d '{"catalog_name":"env-sim","database_name":"lkc-sim","query":"SELECT key, ts FROM orders LIMIT 5"}'
+```
 
 ## Building from source
 
@@ -48,6 +73,8 @@ cd monedula-sim-bridge
 go build ./cmd/monedula-sim-bridge
 go test ./...
 ```
+
+`verify/` is a separate module that reads every encoded table back with [apache/iceberg-go](https://github.com/apache/iceberg-go) (`cd verify && go test ./...`), so iceberg-go never reaches the binary; `verify/engines/check.sh` does the same with PyIceberg and DuckDB in Docker.
 
 ## Contributing and security
 

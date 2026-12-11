@@ -1,9 +1,11 @@
-// Package bridge wires the host link, the relay and the per-broker listeners
-// into one runnable bridge. main and the end-to-end tests both use it.
+// Package bridge wires the host link, the relay, the per-broker listeners
+// and the table listeners into one runnable bridge. main and the end-to-end
+// tests both use it.
 package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,11 +13,14 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monedula-dev/monedula-sim-bridge/internal/brokersrv"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/hostlink"
+	"github.com/monedula-dev/monedula-sim-bridge/internal/lightning"
 	"github.com/monedula-dev/monedula-sim-bridge/internal/relay"
+	"github.com/monedula-dev/monedula-sim-bridge/internal/tables"
 )
 
 var (
@@ -38,6 +43,27 @@ type Options struct {
 	Tick time.Duration
 	// Log receives listener errors; nil discards them.
 	Log io.Writer
+
+	// NoTables keeps the table listeners closed and welcome without
+	// "tables" (--no-tables): Kafka only.
+	NoTables bool
+	// CatalogPort and S3Port are the Iceberg REST catalog's and the S3
+	// subset's ports on 127.0.0.1; 0 picks a free one.
+	CatalogPort int
+	S3Port      int
+	// TablesMaxBytes caps the table mirror; 0 means the default (256 MiB),
+	// negative no cap.
+	TablesMaxBytes int64
+
+	// NoLightning keeps the Lightning query API closed and welcome without
+	// "lightning" (--no-lightning); NoTables does too.
+	NoLightning bool
+	// LightningPort is the Lightning query API's port on 127.0.0.1; 0 picks
+	// a free one.
+	LightningPort int
+	// Lightning tunes the Lightning API's waits (tests); zero values are
+	// the defaults. Its Query and Unavailable are set by New.
+	Lightning lightning.Options
 }
 
 // Bridge is a configured, bound bridge. Call Run once.
@@ -46,6 +72,15 @@ type Bridge struct {
 	ln   net.Listener
 	link *hostlink.Link
 	srv  *brokersrv.Server
+	// mirror and tables serve the simulator's Iceberg tables (nil with
+	// NoTables).
+	mirror *tables.Mirror
+	tables *tables.Server
+	// lightning serves Lightning Tables' query API (nil with NoTables or
+	// NoLightning); hostLightning is set once the paired host sent a
+	// lightning.tables message (it serves Lightning Tables).
+	lightning     *lightning.Server
+	hostLightning atomic.Bool
 
 	// applyMu orders cluster applies against the unpair cleanup.
 	applyMu sync.Mutex
@@ -62,7 +97,8 @@ func New(opts Options) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	link := hostlink.New(hostlink.Options{Code: opts.Code, BridgeVersion: opts.Version, BasePort: opts.BasePort, Tick: opts.Tick, Now: time.Now})
+	link := hostlink.New(hostlink.Options{Code: opts.Code, BridgeVersion: opts.Version, BasePort: opts.BasePort, Tick: opts.Tick, Now: time.Now,
+		Tables: !opts.NoTables, Lightning: !opts.NoTables && !opts.NoLightning})
 	rl := relay.New(link)
 	srv := brokersrv.New(brokersrv.Options{
 		BasePort: opts.BasePort,
@@ -71,6 +107,25 @@ func New(opts Options) (*Bridge, error) {
 		OnError:  func(err error) { fmt.Fprintf(log, "monedula-sim-bridge: %v\n", err) },
 	})
 	b := &Bridge{opts: opts, ln: ln, link: link, srv: srv}
+	if !opts.NoTables {
+		b.mirror = tables.NewMirror(tables.MirrorOptions{MaxBytes: opts.TablesMaxBytes,
+			Logf: func(format string, args ...any) { fmt.Fprintf(log, "monedula-sim-bridge: "+format+"\n", args...) }})
+		b.tables = tables.NewServer(tables.ServerOptions{CatalogPort: opts.CatalogPort, S3Port: opts.S3Port,
+			Mirror: b.mirror, Paired: link.Paired})
+		// The tables.* messages, in order, on the host's read loop. The
+		// listeners open once a paired host's catalog lists a table.
+		link.OnTables(func(typ string, data []byte) {
+			if b.mirror.Apply(typ, data) != nil || typ != tables.TypeCatalog || !b.mirror.HasTables() || b.tables.IsOpen() {
+				return
+			}
+			if err := b.tables.Open(); err != nil {
+				fmt.Fprintf(log, "monedula-sim-bridge: table listeners: %v\n", err)
+			}
+		})
+	}
+	if !opts.NoTables && !opts.NoLightning {
+		b.wireLightning(log)
+	}
 	// The served topics' ids, as each cluster message lists them.
 	link.OnTopics(func(ts []hostlink.TopicID) {
 		m := make(map[string]string, len(ts))
@@ -86,8 +141,77 @@ func New(opts Options) (*Bridge, error) {
 		b.applyMu.Lock()
 		defer b.applyMu.Unlock()
 		srv.Drain()
+		// The table mirror goes with its host: the catalog answers 503
+		// and every key NoSuchKey until a host pairs and pushes again.
+		if b.mirror != nil {
+			b.mirror.Drop()
+		}
+		b.hostLightning.Store(false)
 	})
 	return b, nil
+}
+
+// wireLightning builds the Lightning query API: each statement goes to the
+// host as a lightning.query request; the listener opens once a paired host
+// lists a Lightning Table.
+func (b *Bridge) wireLightning(log io.Writer) {
+	api := b.opts.Lightning
+	hostTimeout := api.HostTimeout
+	if hostTimeout <= 0 {
+		hostTimeout = lightning.DefaultHostTimeout
+	}
+	api.Query = func(ctx context.Context, clientID string, q lightning.HostQuery) (json.RawMessage, error) {
+		body, err := json.Marshal(q)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := b.link.Request(ctx, hostlink.RequestMessage{API: hostlink.APILightningQuery, ClientID: clientID,
+			ExpectResponse: true, Body: body}, hostTimeout)
+		switch {
+		case errors.Is(err, hostlink.ErrNoHost):
+			return nil, lightning.ErrNoHost
+		case errors.Is(err, hostlink.ErrTimeout):
+			return nil, lightning.ErrTimeout
+		}
+		return raw, err
+	}
+	api.Unavailable = func() string {
+		switch {
+		case !b.link.Paired():
+			return "No simulator tab is paired with the bridge."
+		case !b.hostLightning.Load():
+			return "The paired simulator tab serves no Lightning Tables (an older playground, or the feature is off)."
+		}
+		return ""
+	}
+	b.lightning = lightning.NewServer(lightning.ServerOptions{Port: b.opts.LightningPort, API: api})
+	b.link.OnLightning(func(typ string, data []byte) {
+		if typ != hostlink.TypeLightningTables {
+			return
+		}
+		var m struct {
+			Tables []string `json:"tables"`
+		}
+		if json.Unmarshal(data, &m) != nil {
+			return
+		}
+		b.hostLightning.Store(true)
+		if len(m.Tables) == 0 || b.lightning.IsOpen() {
+			return
+		}
+		if err := b.lightning.Open(); err != nil {
+			fmt.Fprintf(log, "monedula-sim-bridge: Lightning listener: %v\n", err)
+		}
+	})
+}
+
+// LightningAddr is the Lightning query API's address, "" while it is closed
+// (or with NoTables or NoLightning).
+func (b *Bridge) LightningAddr() string {
+	if b.lightning == nil {
+		return ""
+	}
+	return b.lightning.Addr()
 }
 
 // connEvents passes connection events to the host link and tells the relay
@@ -104,6 +228,22 @@ func (e connEvents) ConnClose(connID string) {
 
 // Addr is the WebSocket listener address (host:port).
 func (b *Bridge) Addr() string { return b.ln.Addr().String() }
+
+// CatalogAddr and S3Addr are the table listeners' addresses, "" while they
+// are closed (or with NoTables).
+func (b *Bridge) CatalogAddr() string {
+	if b.tables == nil {
+		return ""
+	}
+	return b.tables.CatalogAddr()
+}
+
+func (b *Bridge) S3Addr() string {
+	if b.tables == nil {
+		return ""
+	}
+	return b.tables.S3Addr()
+}
 
 // Run serves until ctx ends, then closes the host socket, every client
 // listener and connection, and the WebSocket listener. It returns nil after a
@@ -130,6 +270,12 @@ func (b *Bridge) Run(ctx context.Context) error {
 	close(stop)
 	<-applied
 	b.srv.Close()
+	if b.tables != nil {
+		b.tables.Close()
+	}
+	if b.lightning != nil {
+		b.lightning.Close()
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}

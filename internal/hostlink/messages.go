@@ -2,8 +2,16 @@ package hostlink
 
 import "encoding/json"
 
-// ProtocolVersion is the wire bridge protocol version (docs/protocol-v4.md).
+// ProtocolVersion is the wire bridge protocol version a host's hello must
+// carry (docs/protocol-v4.md). A hello with any other version is refused.
 const ProtocolVersion = 4
+
+// TablesProtocolVersion is the version the bridge pairs at when the host's
+// hello offers it as maxProtocolVersion and the bridge serves tables:
+// version 5 adds the tables.* messages (docs/protocol-v5.md); every Kafka
+// message is as in 4. A host without maxProtocolVersion pairs at 4, exactly
+// as before, and is never sent or expected to send anything new.
+const TablesProtocolVersion = 5
 
 // Message type names.
 const (
@@ -17,6 +25,12 @@ const (
 	TypeTick       = "tick"
 	TypeRequest    = "request"
 	TypeResponse   = "response"
+	// TypeLightningTables is the host's list of topics with a Lightning
+	// Table (protocol v5, additive).
+	TypeLightningTables = "lightning.tables"
+	// APILightningQuery is the request api of a statement sent to the
+	// bridge's Lightning query API (protocol v5, additive).
+	APILightningQuery = "lightning.query"
 )
 
 // Refusal reasons.
@@ -36,6 +50,9 @@ type HelloMessage struct {
 	ProtocolVersion int    `json:"protocolVersion"`
 	Token           string `json:"token"`
 	KafkaBaseline   string `json:"kafkaBaseline"`
+	// MaxProtocolVersion is the highest version the host can speak
+	// (protocolVersion stays 4); 5 offers tables. Absent from older hosts.
+	MaxProtocolVersion int `json:"maxProtocolVersion,omitempty"`
 }
 
 // WelcomeMessage answers a successful hello.
@@ -51,6 +68,15 @@ type WelcomeMessage struct {
 	// control field as a control batch (protocol v4, transaction markers).
 	// A host that does not read it sends no markers.
 	ControlBatches bool `json:"controlBatches"`
+	// Tables tells the host that this bridge serves tables (protocol v5,
+	// negotiated through hello.maxProtocolVersion): a host sends no tables.*
+	// message to a bridge that does not say so. Absent at version 4.
+	Tables bool `json:"tables,omitempty"`
+	// Lightning tells the host that this bridge serves Confluent Lightning
+	// Tables' query API (protocol v5, additive; only beside Tables): the
+	// host then sends lightning.tables and answers lightning.query
+	// requests. Absent otherwise.
+	Lightning bool `json:"lightning,omitempty"`
 }
 
 // RefusedMessage answers a hello with a wrong token or version.

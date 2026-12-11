@@ -92,7 +92,10 @@ type seqState struct {
 type Host struct {
 	c        *websocket.Conn
 	basePort int
-	done     chan struct{}
+	tables   bool // paired at version 5 with tables
+	// lightning: the welcome said lightning (protocol v5, additive)
+	lightning bool
+	done      chan struct{}
 
 	mu          sync.Mutex
 	alive       map[int]bool // nodeId -> alive
@@ -113,11 +116,50 @@ type Host struct {
 	nextMember int
 	txns       map[string]*txn // transactional id -> coordinator state
 	no848      bool            // consumerGroupHeartbeat answers 35 (SetConsumerProtocol)
+	// lightningAnswer answers lightning.query (nil: no answer, as an older host)
+	lightningAnswer func(body json.RawMessage) any
 }
 
-// Dial connects to the bridge at wsAddr (host:port), pairs with code and
-// sends the initial cluster message.
+// Dial connects to the bridge at wsAddr (host:port), pairs with code at
+// protocol version 4 and sends the initial cluster message.
 func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
+	return dial(ctx, wsAddr, code, 0)
+}
+
+// DialTables is Dial offering maxProtocolVersion 5 (tables); Tables reports
+// whether the bridge's welcome accepted it.
+func DialTables(ctx context.Context, wsAddr, code string) (*Host, error) {
+	return dial(ctx, wsAddr, code, 5)
+}
+
+// Tables reports whether the bridge paired at version 5 with tables.
+func (h *Host) Tables() bool { return h.tables }
+
+// Lightning reports whether the welcome said lightning (protocol v5, additive).
+func (h *Host) Lightning() bool { return h.lightning }
+
+// SendLightningTables sends lightning.tables with these topics.
+func (h *Host) SendLightningTables(ctx context.Context, topics ...string) error {
+	if topics == nil {
+		topics = []string{}
+	}
+	return h.send(ctx, map[string]any{"type": "lightning.tables", "tables": topics})
+}
+
+// AnswerLightning sets how the host answers lightning.query requests: f gets
+// the request body and returns the response body (nil: no answer).
+func (h *Host) AnswerLightning(f func(body json.RawMessage) any) {
+	h.mu.Lock()
+	h.lightningAnswer = f
+	h.mu.Unlock()
+}
+
+// SendRaw sends one prepared JSON message (a tables.* message).
+func (h *Host) SendRaw(ctx context.Context, b []byte) error {
+	return h.c.Write(ctx, websocket.MessageText, b)
+}
+
+func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, error) {
 	hdr := http.Header{}
 	hdr.Set("Origin", Origin)
 	c, _, err := websocket.Dial(ctx, "ws://"+wsAddr+"/", &websocket.DialOptions{HTTPHeader: hdr})
@@ -142,7 +184,11 @@ func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
 	}
 	h.addTopic("orders", 1, 2, 3)
 
-	if err := h.send(ctx, map[string]any{"type": "hello", "protocolVersion": 4, "token": code, "kafkaBaseline": "kafka-4.4-stable"}); err != nil {
+	hello := map[string]any{"type": "hello", "protocolVersion": 4, "token": code, "kafkaBaseline": "kafka-4.4-stable"}
+	if maxVersion > 0 {
+		hello["maxProtocolVersion"] = maxVersion
+	}
+	if err := h.send(ctx, hello); err != nil {
 		c.CloseNow()
 		return nil, err
 	}
@@ -152,15 +198,19 @@ func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
 		return nil, err
 	}
 	var w struct {
-		Type     string `json:"type"`
-		Reason   string `json:"reason"`
-		BasePort int    `json:"basePort"`
+		Type      string `json:"type"`
+		Reason    string `json:"reason"`
+		BasePort  int    `json:"basePort"`
+		Tables    bool   `json:"tables"`
+		Lightning bool   `json:"lightning"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" {
 		c.CloseNow()
 		return nil, errors.New("fakehost: not welcomed: " + string(b))
 	}
 	h.basePort = w.BasePort
+	h.tables = w.Tables
+	h.lightning = w.Lightning
 	if err := h.SendCluster(ctx); err != nil {
 		c.CloseNow()
 		return nil, err
@@ -453,6 +503,13 @@ func (h *Host) handle(m request) {
 		body, err = h.describeProducers(m.NodeID, m.Body)
 	case "writeTxnMarkers":
 		body, err = h.writeTxnMarkers(m.NodeID, m.Body)
+	case "lightning.query":
+		h.mu.Lock()
+		f := h.lightningAnswer
+		h.mu.Unlock()
+		if f != nil {
+			body = f(m.Body)
+		}
 	default:
 		return
 	}

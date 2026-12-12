@@ -60,7 +60,12 @@ func TestConverterShiftsTimestamps(t *testing.T) {
 }
 
 func TestAvroNames(t *testing.T) {
-	for in, want := range map[string]string{"ts_day": "ts_day", "redpanda.timestamp_hour": "redpanda_x2Etimestamp_hour", "1st": "_1st", "$$offset": "_x24_x24offset"} {
+	for in, want := range map[string]string{
+		"ts_day": "ts_day", "redpanda.timestamp_hour": "redpanda_x2Etimestamp_hour", "1st": "_1st",
+		// Tableflow's metadata columns: the DEFAULT naming ($$) needs escaping,
+		// the PORTABLE naming (cflt_metadata_*, the console's default) passes through.
+		"$$offset": "_x24_x24offset", "cflt_metadata_offset": "cflt_metadata_offset",
+	} {
 		if got := avroName(in); got != want {
 			t.Errorf("avroName(%q) = %q, want %q", in, got, want)
 		}

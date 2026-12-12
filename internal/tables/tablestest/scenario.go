@@ -3,8 +3,10 @@ package tablestest
 // Standard builds the scenario every check replays: one table per writer
 // and per delete kind, sent as a host would.
 //
-//   - lkc-sim.orders (Tableflow, v2, unpartitioned, $$ columns): two appends,
-//     then a position delta (a position delete file and an upsert row).
+//   - lkc-sim.orders (Tableflow, v2, unpartitioned, cflt_metadata_* columns,
+//     the PORTABLE naming Confluent Cloud Console picks by default): two
+//     appends, then a position delta (a position delete file and an upsert
+//     row).
 //   - iceberg.events (Kafka Connect sink, v2, day(ts)): an append over two
 //     days, then an upsert (an equality delete file on id and the new row).
 //   - redpanda.orders (Redpanda, v2, hour("redpanda.timestamp"), flattened
@@ -17,8 +19,8 @@ func Standard() *Host {
 	h := NewHost(1)
 
 	o := h.CreateTable("lkc-sim.orders", "tableflow", 2, []Field{
-		{1, "key", "string", true}, {2, "amount", "long", false}, {3, "$$topic", "string", true},
-		{4, "$$partition", "int", true}, {5, "$$offset", "long", true}, {6, "ts", "timestamp", false},
+		{1, "key", "string", true}, {2, "amount", "long", false}, {3, "cflt_metadata_topic", "string", true},
+		{4, "cflt_metadata_partition", "int", true}, {5, "cflt_metadata_offset", "long", true}, {6, "ts", "timestamp", false},
 	}, nil, 0)
 	c := o.Begin("append", 1200)
 	f1 := c.Append(

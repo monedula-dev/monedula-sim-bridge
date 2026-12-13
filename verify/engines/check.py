@@ -103,7 +103,7 @@ def check_duckdb(expected, results):
             ok = canon(got) == canon(s["rows"])
             report(results, "duckdb", name, case, "pass" if ok else "FAIL", "" if ok else f"got {canon(got)} want {canon(s['rows'])}")
     try:
-        con.execute("""INSERT INTO lake."lkc-sim".orders (key, "$$topic", "$$partition", "$$offset") VALUES ('x', 'orders', 0, 99)""")
+        con.execute("""INSERT INTO lake."lkc-sim".orders (key, cflt_metadata_topic, cflt_metadata_partition, cflt_metadata_offset) VALUES ('x', 'orders', 0, 99)""")
         report(results, "duckdb", "lkc-sim.orders", "insert refused", "FAIL", "the insert succeeded")
     except Exception as ex:  # noqa: BLE001
         msg = str(ex)

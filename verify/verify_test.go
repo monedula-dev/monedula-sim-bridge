@@ -100,8 +100,8 @@ func TestStandardScenarioReadsBack(t *testing.T) {
 				t.Fatalf("LoadTable: %v", err)
 			}
 			md := tbl.Metadata()
-			if md.Version() != model.FV {
-				t.Errorf("format version %d, want %d", md.Version(), model.FV)
+			if md.FormatVersion() != model.FV {
+				t.Errorf("format version %d, want %d", md.FormatVersion(), model.FV)
 			}
 			// Snapshots: the simulator's ids, parents and sequence numbers.
 			want := model.Snapshots()
@@ -129,7 +129,7 @@ func TestStandardScenarioReadsBack(t *testing.T) {
 				snap := md.SnapshotByID(s.ID)
 				// Manifests: one per simulator manifest, in order, with the
 				// simulator's entries and real lengths.
-				mfs, err := snap.Manifests(fs)
+				mfs, err := snap.Manifests(ctx, fs)
 				if err != nil {
 					t.Fatalf("snapshot %d manifests: %v", s.ID, err)
 				}
@@ -137,11 +137,10 @@ func TestStandardScenarioReadsBack(t *testing.T) {
 					t.Fatalf("snapshot %d: %d manifests, want %d", s.ID, len(mfs), len(s.Manifest))
 				}
 				for _, mf := range mfs {
-					entries, err := mf.FetchEntries(fs, false)
-					if err != nil {
-						t.Fatalf("snapshot %d manifest %s: %v", s.ID, mf.FilePath(), err)
-					}
-					for _, e := range entries {
+					for e, err := range mf.Entries(ctx, fs, false) {
+						if err != nil {
+							t.Fatalf("snapshot %d manifest %s: %v", s.ID, mf.FilePath(), err)
+						}
 						if e.DataFile().FileSizeBytes() <= 0 {
 							t.Errorf("%s: no size", e.DataFile().FilePath())
 						}

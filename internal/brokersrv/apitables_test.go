@@ -103,21 +103,21 @@ func accepts(f featureLevels, key, version int16) bool {
 }
 
 // The gateway's table replaces the Kafka one for ApiVersions and the
-// firewall: its 23 relayable rows (OffsetDelete, key 47, is not relayed by
-// this bridge yet and is left out, logged), Produce advertised from v0,
-// sorted by key; keys and versions outside it close the connection.
+// firewall: all its 24 rows (every one relayed, so nothing is logged),
+// Produce advertised from v0, sorted by key; keys and versions outside it
+// close the connection.
 func TestServedTableReplacesKafkaTable(t *testing.T) {
 	var l logs
 	f := featureLevels{apis: newAPISet(gatewayTable(), l.logf)}
-	if !strings.Contains(l.all(), "key 47 is not relayed by this bridge") || l.count() != 1 {
-		t.Fatalf("log %q, want one line about key 47", l.all())
+	if l.count() != 0 {
+		t.Fatalf("log %q, want none", l.all())
 	}
 	resp := decodeAV(t, 3, apiVersionsResponse(3, f))
 	want := map[int16][2]int16{
 		0: {0, 9}, 1: {4, 12}, 2: {1, 7}, 3: {0, 9}, 8: {2, 9}, 9: {1, 9}, 10: {0, 4},
 		11: {0, 9}, 12: {0, 4}, 13: {0, 5}, 14: {0, 5}, 15: {0, 6}, 16: {0, 5}, 18: {0, 3},
 		19: {2, 5}, 20: {1, 5}, 22: {0, 5}, 32: {1, 4}, 33: {0, 2}, 37: {0, 3}, 42: {0, 2},
-		44: {0, 1}, 60: {0, 2},
+		44: {0, 1}, 47: {0, 0}, 60: {0, 2},
 	}
 	if got := keyRanges(resp); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("served %v\nwant   %v", got, want)
@@ -133,7 +133,7 @@ func TestServedTableReplacesKafkaTable(t *testing.T) {
 	}{
 		{1, 12, true}, {1, 13, false}, {3, 9, true}, {3, 10, false}, {0, 9, true}, {0, 10, false},
 		{0, 3, true}, {0, 2, true}, {0, 0, true}, // advertised: conn.prepare applies the acks=0 rule
-		{21, 0, false}, {24, 0, false}, {68, 0, false}, {69, 0, false}, {47, 0, false},
+		{21, 0, false}, {24, 0, false}, {68, 0, false}, {69, 0, false}, {47, 0, true},
 		{29, 1, false}, {30, 1, false}, {31, 1, false}, // ACLs: unlisted, so closed
 		{42, 2, true}, {42, 3, false}, {18, 3, true},
 	} {
@@ -143,8 +143,8 @@ func TestServedTableReplacesKafkaTable(t *testing.T) {
 	}
 	// ApiVersions above the served maximum (3) gets the v0 body with 35.
 	tooHigh := decodeAV(t, 0, apiVersionsResponse(4, f))
-	if tooHigh.ErrorCode != 35 || len(tooHigh.ApiKeys) != 23 {
-		t.Fatalf("ApiVersions v4: error %d with %d keys, want 35 with 23", tooHigh.ErrorCode, len(tooHigh.ApiKeys))
+	if tooHigh.ErrorCode != 35 || len(tooHigh.ApiKeys) != 24 {
+		t.Fatalf("ApiVersions v4: error %d with %d keys, want 35 with 24", tooHigh.ErrorCode, len(tooHigh.ApiKeys))
 	}
 }
 
@@ -215,43 +215,19 @@ var (
 	}
 )
 
-// withoutKey drops one key's row from an ApiVersions body (v1: 6-byte rows
-// after a 4-byte count; v3: 7-byte rows after a 1-byte compact count) and
-// lowers the count.
-func withoutKey(body []byte, flexible bool, key int16) []byte {
-	start, row := 6, 6
-	if flexible {
-		start, row = 3, 7
-	}
-	out := append([]byte(nil), body[:start]...)
-	for p := start; p+row <= len(body); p += row {
-		if int16(binary.BigEndian.Uint16(body[p:])) == key {
-			out = append(out, body[p+row:]...)
-			if flexible {
-				out[2]--
-			} else {
-				out[5]--
-			}
-			return out
-		}
-		out = append(out, body[p:p+row]...)
-	}
-	return body
-}
-
-// The bridge, serving the gateway's table, encodes ApiVersions v3 and v1 as
-// the gateway does: no features, no finalized features epoch, the rows sorted.
-// OffsetDelete (key 47) is not relayed yet, so its row is the one difference.
+// The bridge, serving the gateway's table, encodes ApiVersions v3 and v1
+// byte for byte as the gateway does: no features, no finalized features
+// epoch, the rows sorted by key.
 func TestServedTableGoldenBytes(t *testing.T) {
 	f := served(gatewayTable())
 	if len(gatewayApiVersionsV3) != 176 || len(gatewayApiVersionsV1) != 154 {
 		t.Fatalf("fixtures are %d and %d bytes, want 176 and 154", len(gatewayApiVersionsV3), len(gatewayApiVersionsV1))
 	}
-	if got, want := apiVersionsResponse(3, f), withoutKey(gatewayApiVersionsV3, true, 47); !bytes.Equal(got, want) {
-		t.Fatalf("v3\n got %x\nwant %x", got, want)
+	if got := apiVersionsResponse(3, f); !bytes.Equal(got, gatewayApiVersionsV3) {
+		t.Fatalf("v3\n got %x\nwant %x", got, gatewayApiVersionsV3)
 	}
-	if got, want := apiVersionsResponse(1, f), withoutKey(gatewayApiVersionsV1, false, 47); !bytes.Equal(got, want) {
-		t.Fatalf("v1\n got %x\nwant %x", got, want)
+	if got := apiVersionsResponse(1, f); !bytes.Equal(got, gatewayApiVersionsV1) {
+		t.Fatalf("v1\n got %x\nwant %x", got, gatewayApiVersionsV1)
 	}
 }
 
@@ -494,12 +470,12 @@ func TestServedTableChangeClosesConnections(t *testing.T) {
 
 	c2 := dial(t, base, 1)
 	ev.wait(t, "open:c2")
-	if n := keys(c2, 2); n != 23 {
+	if n := keys(c2, 2); n != 24 {
 		t.Fatalf("gateway table: %d keys", n)
 	}
 	logged := l.count()
 	s.SetAPITable(gatewayTable())
-	if n := keys(c2, 3); n != 23 || l.count() != logged {
+	if n := keys(c2, 3); n != 24 || l.count() != logged {
 		t.Fatalf("the same table again: %d keys, %d new log lines", n, l.count()-logged)
 	}
 	s.SetAPITable(nil)
@@ -509,7 +485,7 @@ func TestServedTableChangeClosesConnections(t *testing.T) {
 	if n := keys(c3, 4); n != 39 {
 		t.Fatalf("back to Kafka: %d keys", n)
 	}
-	if !strings.Contains(l.all(), `serving the API table "iggy-kafka-gateway-0.2.0" (23 keys)`) ||
+	if !strings.Contains(l.all(), `serving the API table "iggy-kafka-gateway-0.2.0" (24 keys)`) ||
 		!strings.Contains(l.all(), "serving the Kafka 4.4 API table") {
 		t.Fatalf("log %q", l.all())
 	}

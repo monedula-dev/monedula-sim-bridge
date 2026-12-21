@@ -290,3 +290,25 @@ the website's `docs/superpowers/specs/2026-12-19-iggy-gateway-bridge-design.md`
   leaving does, so each client negotiates ApiVersions again. The listeners
   follow the brokers list as before. A cluster message with the same table
   changes nothing. When the host leaves, the table goes back to Kafka's.
+
+### `offsetDelete`
+
+OffsetDelete (key 47, v0 only), relayed only while a served table lists it;
+the Kafka 4.4 table does not advertise it, so a client never sends it
+otherwise.
+
+Request body: `{"group":"g1","topics":[{"name":"orders","partitions":[0,1]}]}`
+
+Response body:
+`{"error":0,"topics":[{"name":"orders","partitions":[{"partition":0,"error":0},{"partition":1,"error":86}]}]}`
+
+- Deletes the group's committed offsets of those partitions.
+- `error` is group-level: `69` GROUP_ID_NOT_FOUND for an unknown group,
+  `16` NOT_COORDINATOR off the coordinator, `15` with no alive broker. A
+  non-zero `error` is the whole answer: the bridge sends the client no
+  partitions, as Kafka does.
+- Per partition: `86` GROUP_SUBSCRIBED_TO_TOPIC while a member of the group
+  subscribes to the topic, `3` for an unknown topic or partition.
+- Only the coordinator answers, as for `deleteGroups`.
+- A partition the host left out gets `15` from the bridge; on a host timeout
+  or no host the bridge answers a group-level `15`.

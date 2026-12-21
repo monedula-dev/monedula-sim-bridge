@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/twmb/franz-go/pkg/kmsg"
+
+	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/hostlink"
 )
 
 // ---------- ConsumerGroupDescribe ----------
@@ -199,5 +201,54 @@ func TestDeleteTopicsByNameAndID(t *testing.T) {
 	decode(t, resp4, 4, out4)
 	if len(resp4.Topics) != 1 || *resp4.Topics[0].Topic != "tmp" || resp4.Topics[0].ErrorCode != 0 {
 		t.Fatalf("%+v", resp4)
+	}
+}
+
+func offsetDeleteReq() *kmsg.OffsetDeleteRequest {
+	req := kmsg.NewPtrOffsetDeleteRequest()
+	req.Group = "g"
+	t := kmsg.NewOffsetDeleteRequestTopic()
+	t.Topic = "orders"
+	for _, p := range []int32{0, 1, 2} {
+		rp := kmsg.NewOffsetDeleteRequestTopicPartition()
+		rp.Partition = p
+		t.Partitions = append(t.Partitions, rp)
+	}
+	req.Topics = append(req.Topics, t)
+	return req
+}
+
+// OffsetDelete (key 47, v0; served API tables only) is relayed as
+// offsetDelete: per-partition codes from the host, 15 where it left one out;
+// a group-level error is the whole answer; a host timeout answers 15.
+func TestOffsetDelete(t *testing.T) {
+	f := (&fakeHost{}).answer(`{"error":0,"topics":[{"name":"orders","partitions":[{"partition":0,"error":0},{"partition":1,"error":86}]}]}`)
+	out, respond := do(t, New(f), offsetDeleteReq(), 0)
+	c := f.only(t)
+	if c.msg.API != "offsetDelete" || !c.msg.ExpectResponse || c.msg.NodeID != 2 || !respond {
+		t.Fatalf("relayed as %+v", c.msg)
+	}
+	jsonEq(t, c.msg.Body, `{"group":"g","topics":[{"name":"orders","partitions":[0,1,2]}]}`)
+	resp := kmsg.NewPtrOffsetDeleteResponse()
+	decode(t, resp, 0, out)
+	ps := resp.Topics[0].Partitions
+	if resp.ErrorCode != 0 || resp.Topics[0].Topic != "orders" || len(ps) != 3 ||
+		ps[0].ErrorCode != 0 || ps[1].ErrorCode != 86 || ps[2].ErrorCode != 15 {
+		t.Fatalf("%+v", resp)
+	}
+
+	g := (&fakeHost{}).answer(`{"error":69,"message":"The group id does not exist.","topics":[]}`)
+	out, _ = do(t, New(g), offsetDeleteReq(), 0)
+	resp = kmsg.NewPtrOffsetDeleteResponse()
+	decode(t, resp, 0, out)
+	if resp.ErrorCode != 69 || len(resp.Topics) != 0 {
+		t.Fatalf("%+v", resp)
+	}
+
+	out, _ = do(t, New((&fakeHost{}).fail(hostlink.ErrTimeout)), offsetDeleteReq(), 0)
+	resp = kmsg.NewPtrOffsetDeleteResponse()
+	decode(t, resp, 0, out)
+	if resp.ErrorCode != 15 || len(resp.Topics) != 0 {
+		t.Fatalf("timeout: %+v", resp)
 	}
 }

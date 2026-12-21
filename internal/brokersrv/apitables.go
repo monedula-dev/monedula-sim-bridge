@@ -59,8 +59,13 @@ type apiSet struct {
 const produceKey int16 = 0
 
 // relayOnly lists the keys the bridge relays that the Kafka 4.4 table does
-// not advertise: a served table may list them.
-var relayOnly = []TableEntry{}
+// not advertise: a served table may list them. OffsetDelete v0 (Kafka 4.4.0
+// OffsetDeleteRequest.json "validVersions": "0"; the Iggy gateway serves
+// it) stays out of the Kafka table for now (the website's design spec,
+// section 4.1 item 2).
+var relayOnly = []TableEntry{
+	{Key: 47, Min: 0, Max: 0},
+}
 
 // capability is what the bridge can serve of a key: Min to Max relayed (or,
 // for ApiVersions and the ACL keys, answered by the bridge), and for Produce

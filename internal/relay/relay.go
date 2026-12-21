@@ -2,6 +2,7 @@
 // (docs/protocol-v4.md), sends them over the host link and maps the answers,
 // or the contract's fallbacks, back to protocol responses. Group and offset
 // APIs live in relay_groups.go, topic and cluster admin APIs in relay_admin.go,
+// admin writes (DeleteGroups and OffsetDelete among them) in relay_write.go,
 // DeleteRecords in relay_records.go, the transaction APIs in relay_txn.go,
 // DescribeTransactions and ListTransactions in relay_txn_listing.go,
 // ConsumerGroupHeartbeat in relay_consumer_group.go; the ACL APIs
@@ -96,6 +97,9 @@ var handlers = map[int16]handlerFunc{
 	33: (*Relay).alterConfigs,
 	37: (*Relay).createPartitions,
 	42: (*Relay).deleteGroups,
+	// OffsetDelete: relayed only when a served API table lists it
+	// (relay_write.go).
+	47: (*Relay).offsetDelete,
 	44: (*Relay).incrementalAlterConfigs,
 	22: (*Relay).initProducerID,
 	32: (*Relay).describeConfigs,

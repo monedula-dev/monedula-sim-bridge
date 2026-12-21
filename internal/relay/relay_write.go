@@ -5,10 +5,12 @@ import (
 )
 
 // Admin writes (docs/protocol-v4.md): IncrementalAlterConfigs and the legacy
-// AlterConfigs, CreatePartitions, DeleteTopics and DeleteGroups. The host
-// decides and applies them; the bridge only translates. On a host timeout or
-// no host every resource, topic or group the host left out gets 7
-// REQUEST_TIMED_OUT (DeleteGroups: 15 COORDINATOR_NOT_AVAILABLE).
+// AlterConfigs, CreatePartitions, DeleteTopics, DeleteGroups and OffsetDelete
+// (docs/protocol-v5.md, "API tables": relayed only when a served table lists
+// it). The host decides and applies them; the bridge only translates. On a
+// host timeout or no host every resource, topic or group the host left out
+// gets 7 REQUEST_TIMED_OUT (DeleteGroups and OffsetDelete: 15
+// COORDINATOR_NOT_AVAILABLE).
 
 // ---------- IncrementalAlterConfigs / AlterConfigs ----------
 
@@ -298,6 +300,73 @@ func (r *Relay) deleteGroups(h *hostCall, body []byte) ([]byte, bool, error) {
 		}
 		rg.ErrorCode, rg.ErrorMessage = a.Error, a.Message
 		resp.Groups = append(resp.Groups, rg)
+	}
+	return reply(resp)
+}
+
+// ---------- OffsetDelete ----------
+
+type offsetDeleteBody struct {
+	Group  string              `json:"group"`
+	Topics []namedTopic[int32] `json:"topics"`
+}
+
+// offsetDelete relays OffsetDelete (v0) as offsetDelete. A group-level error
+// (69 GROUP_ID_NOT_FOUND, 16 NOT_COORDINATOR, 15) is the response's only
+// content, as Kafka's error response; otherwise each partition carries its
+// own code (86 GROUP_SUBSCRIBED_TO_TOPIC, 3), 15 where the host left it out.
+func (r *Relay) offsetDelete(h *hostCall, body []byte) ([]byte, bool, error) {
+	req := kmsg.NewPtrOffsetDeleteRequest()
+	if err := h.read(req, body); err != nil {
+		return nil, false, err
+	}
+	out := offsetDeleteBody{Group: req.Group, Topics: []namedTopic[int32]{}}
+	for _, t := range req.Topics {
+		nt := namedTopic[int32]{Name: t.Topic, Partitions: []int32{}}
+		for _, p := range t.Partitions {
+			nt.Partitions = append(nt.Partitions, p.Partition)
+		}
+		out.Topics = append(out.Topics, nt)
+	}
+	var ans struct {
+		hostError
+		Topics []namedTopic[partitionError] `json:"topics"`
+	}
+	ok, err := h.ask("offsetDelete", defaultTimeout, out, &ans)
+	if err != nil {
+		return nil, false, err
+	}
+	resp := newResponse(h, kmsg.NewPtrOffsetDeleteResponse())
+	if !ok {
+		resp.ErrorCode = errCoordinatorNotAvailable
+		return reply(resp)
+	}
+	if ans.Error != 0 {
+		logDropped(ans.hostError, "offsetDelete", "%s", req.Group)
+		resp.ErrorCode = ans.Error
+		return reply(resp)
+	}
+	answered := map[tp]partitionError{}
+	for _, at := range ans.Topics {
+		for _, ap := range at.Partitions {
+			answered[tp{at.Name, ap.Partition}] = ap
+		}
+	}
+	for _, t := range req.Topics {
+		rt := kmsg.NewOffsetDeleteResponseTopic()
+		rt.Topic = t.Topic
+		for _, p := range t.Partitions {
+			rp := kmsg.NewOffsetDeleteResponseTopicPartition()
+			rp.Partition = p.Partition
+			if a, found := answered[tp{t.Topic, p.Partition}]; found {
+				rp.ErrorCode = a.Error
+				logDropped(a.hostError, "offsetDelete", "%s %s/%d", req.Group, t.Topic, p.Partition)
+			} else {
+				rp.ErrorCode = errCoordinatorNotAvailable
+			}
+			rt.Partitions = append(rt.Partitions, rp)
+		}
+		resp.Topics = append(resp.Topics, rt)
 	}
 	return reply(resp)
 }

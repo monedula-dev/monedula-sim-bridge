@@ -14,7 +14,8 @@ import (
 	"github.com/monedula-dev/monedula-sim-bridge/v2/internal/order"
 )
 
-// maxFrame is the largest request frame accepted; larger closes the conn.
+// maxFrame is the largest request frame accepted; larger closes the conn. A
+// served API table may set a lower cap (featureLevels.frameLimit).
 const maxFrame = 100 << 20
 
 // frameChunk is the initial frame buffer; it grows as the body arrives.
@@ -130,7 +131,7 @@ func (c *conn) serve() {
 			return
 		}
 		size := int32(binary.BigEndian.Uint32(szb[:]))
-		if size <= 0 || size > maxFrame {
+		if size <= 0 || size > c.srv.features().frameLimit() {
 			return
 		}
 		frame, err := readFrameBody(c.nc, size)
@@ -220,6 +221,9 @@ type header struct {
 	corr         int32
 	clientID     string
 	flexible     bool
+	// belowMin: a version advertised but below the key's minimum (Produce,
+	// KAFKA-18659); see conn.prepare.
+	belowMin bool
 }
 
 // parseHeader decodes the request header and returns the remaining body.
@@ -228,9 +232,9 @@ func parseHeader(frame []byte) (h header, body []byte, ok bool) {
 	return parseHeaderFor(frame, featureLevels{})
 }
 
-// parseHeaderFor is parseHeader against the maxima the host's setup
-// advertises now (maxFor: EndTxn and TxnOffsetCommit v5 at transaction
-// version 2).
+// parseHeaderFor is parseHeader against the table and maxima the host's
+// setup advertises now (a served API table, or the Kafka table with maxFor:
+// EndTxn and TxnOffsetCommit v5 at transaction version 2).
 func parseHeaderFor(frame []byte, f featureLevels) (h header, body []byte, ok bool) {
 	if len(frame) < 10 {
 		return h, nil, false
@@ -249,7 +253,7 @@ func parseHeaderFor(frame []byte, f featureLevels) (h header, body []byte, ok bo
 		p += idLen
 	}
 
-	e, known := lookupAPI(h.key)
+	e, known := lookupAPI(h.key, f)
 	if !known || h.version < 0 {
 		return h, nil, false
 	}
@@ -257,9 +261,10 @@ func parseHeaderFor(frame []byte, f featureLevels) (h header, body []byte, ok bo
 		// Future version: layout unknown, body ignored (answered with v0 + error 35).
 		return h, nil, true
 	}
-	if h.version < e.Min || h.version > maxFor(e, f) {
+	if h.version < e.advertisedMin() || h.version > maxFor(e, f) {
 		return h, nil, false
 	}
+	h.belowMin = h.version < e.Min
 	req := kmsg.RequestForKey(h.key)
 	if req == nil {
 		return h, nil, false
@@ -294,7 +299,8 @@ func parseHeaderFor(frame []byte, f featureLevels) (h header, body []byte, ok bo
 // run concurrently, nil when the slot is already answered, and false for a
 // malformed frame, which closes the connection.
 func (c *conn) prepare(frame []byte, s *slot) (run func(context.Context), ok bool) {
-	h, body, ok := parseHeaderFor(frame, c.srv.features())
+	f := c.srv.features()
+	h, body, ok := parseHeaderFor(frame, f)
 	if !ok {
 		return nil, false
 	}
@@ -306,7 +312,7 @@ func (c *conn) prepare(frame []byte, s *slot) (run func(context.Context), ok boo
 	// request, reports the client (R6).
 	tooHigh := false
 	if h.key == apiVersionsKey {
-		e, _ := lookupAPI(apiVersionsKey)
+		e, _ := lookupAPI(apiVersionsKey, f)
 		tooHigh = h.version > e.Max
 		if h.version >= 3 && !tooHigh {
 			req := kmsg.NewPtrApiVersionsRequest()
@@ -325,7 +331,24 @@ func (c *conn) prepare(frame []byte, s *slot) (run func(context.Context), ok boo
 
 	if h.key == apiVersionsKey {
 		// ApiVersions responses always use response header v0 (no tags).
-		s.resp, s.respond, s.ok, s.flexible = apiVersionsResponse(h.version, c.srv.features()), true, true, false
+		s.resp, s.respond, s.ok, s.flexible = apiVersionsResponse(h.version, f), true, true, false
+		return nil, true
+	}
+
+	if h.belowMin {
+		// Produce below its minimum, advertised only for KAFKA-18659. Under
+		// a served table (the Iggy gateway's rule) acks=0 is read and
+		// dropped: no response, nothing relayed; any other acks closes the
+		// connection. The Kafka table closes it whatever the acks.
+		if !f.served() || h.key != produceKey {
+			return nil, false
+		}
+		req := kmsg.NewPtrProduceRequest()
+		req.Version = h.version
+		if err := req.ReadFrom(body); err != nil || req.Acks != 0 {
+			return nil, false
+		}
+		s.respond, s.ok = false, true
 		return nil, true
 	}
 

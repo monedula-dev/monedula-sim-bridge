@@ -134,6 +134,9 @@ Host -> bridge: `{"type":"response","id":17,"body":{}}`.
 - The bridge answers `ApiVersions` itself and never forwards it. It advertises
   exactly the APIs this document lists, each from Kafka 4.x's minimum version
   up to the lower of Kafka 4.x's and `kmsg`'s maximum.
+  A host whose hello offers `apiTables` may replace this table with its own
+  (see "API tables" in [version 5](protocol-v5.md); it applies at version 4
+  too).
 - Topic ids: the host gives each topic's id in `metadata`; the bridge maps
   names to ids itself for request and response versions that carry ids
   (Fetch v13+, Produce v13+). Ids only need to be stable per topic name.

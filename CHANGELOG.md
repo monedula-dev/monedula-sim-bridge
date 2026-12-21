@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Served API tables (additive, at protocol version 4 or 5,
+  `docs/protocol-v5.md` "API tables"): a host's `hello` may offer
+  `"apiTables": true`, and the bridge answers it in `welcome`; a hello
+  without it gets the welcome and the ApiVersions bytes of 2.0.x. The
+  cluster message's optional `apis` (`name`, `features`, `maxFrameBytes`,
+  `keys` with `min`, `max` and Produce's `advertisedMin`) then replaces the
+  Kafka 4.4 table for every listener: in ApiVersions (rows sorted by key; no
+  features with `"features": false`), as the firewall, and for a too high
+  ApiVersions version. Only what the bridge relays is served: other keys
+  are left out and wider ranges cut, each logged. A frame above
+  `maxFrameBytes` closes the connection; Produce below its minimum but at or
+  above `advertisedMin` is dropped with `acks=0` and closes the connection
+  otherwise (KAFKA-18659, as Apache Iggy's Kafka gateway does); the ACL keys
+  are answered only while the table lists them. A change of table closes
+  every client connection so clients negotiate again; the table goes back to
+  Kafka's when the host leaves. Serving Apache Iggy's Kafka gateway 0.2.0
+  table, ApiVersions v3 and v1 match the gateway's own golden bytes but
+  for OffsetDelete's row, which this bridge does not relay yet.
+
 ## [2.0.0] - 2026-12-11
 
 ### Changed

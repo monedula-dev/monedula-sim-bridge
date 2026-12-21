@@ -38,7 +38,7 @@ bootstrap.servers=127.0.0.1:19092
 
 [Connect your first app](https://monedula.dev/flock/docs/sim-bridge/tutorials/connect-your-first-app/) walks through it.
 
-The bridge listens on 127.0.0.1 only, accepts the browser only from the simulator's own origins and with the pairing code, makes no outbound connections and writes no files ([Security](https://monedula.dev/flock/docs/sim-bridge/concepts/security/)). The WebSocket messages between the bridge and the simulator are specified in [docs/protocol-v4.md](docs/protocol-v4.md), and the table additions of version 5 in [docs/protocol-v5.md](docs/protocol-v5.md).
+The bridge listens on 127.0.0.1 only, accepts the browser only from the simulator's own origins and with the pairing code, makes no outbound connections and writes no files ([Security](https://monedula.dev/flock/docs/sim-bridge/concepts/security/)). The WebSocket messages between the bridge and the simulator are specified in [docs/protocol-v4.md](docs/protocol-v4.md), and the table additions of version 5, with the served API tables (for Apache Iggy's Kafka gateway; at version 4 as well), in [docs/protocol-v5.md](docs/protocol-v5.md).
 
 ## Read the simulator's tables
 

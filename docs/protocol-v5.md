@@ -6,7 +6,9 @@ them to stock engines (DuckDB, PyIceberg, Spark, Trino) through a read-only
 Iceberg REST catalog and a read-only S3-compatible endpoint, both on
 127.0.0.1. Everything else, every Kafka message included, is exactly as in
 [version 4](protocol-v4.md). An additive part of version 5 emulates
-Confluent Lightning Tables' query API (see Lightning Tables below).
+Confluent Lightning Tables' query API (see Lightning Tables below); another,
+which applies at version 4 as well, lets the host serve its own Kafka API
+table (see API tables below).
 
 Design: the website's
 `docs/superpowers/specs/2026-11-27-kafka-sim-bridge-table-apis-design.md`
@@ -219,3 +221,72 @@ Not emulated: HTTPS (Confluent's JDBC driver adds `https://` and refuses
 result (the host answers 400: no document names its columns),
 authentication (401, 403 per principal), rate limits (429), private
 endpoints.
+
+## API tables (additive)
+
+A host may serve a system whose Kafka API surface is not Kafka 4.4's
+(Apache Iggy's Kafka gateway 0.2.0 is the first) and ask the bridge to
+advertise and accept exactly that surface. Added without a version bump, as
+Lightning Tables were, and **it applies at version 4 as well**: a bridge
+started with `--no-tables` pairs at 4 and still serves API tables. Design:
+the website's `docs/superpowers/specs/2026-12-19-iggy-gateway-bridge-design.md`
+(sections 3.2 and 4).
+
+### Messages
+
+- **Hello**: a host that can send a table adds `"apiTables": true`:
+  `{"type":"hello","protocolVersion":4,"maxProtocolVersion":5,"apiTables":true,"token":"<code>","kafkaBaseline":"kafka-4.4-stable"}`.
+- **Welcome**: a bridge with this feature (2.1.0 and later) answers
+  `"apiTables": true` only when the hello offered it, at whatever version it
+  pairs. A hello without it gets the welcome it got before, byte for byte
+  (no `apiTables` field). A host sends no `apis` to a bridge that did not
+  say `"apiTables": true`; the bridge ignores `apis` from a host it did not
+  tell (and a 2.0.x bridge ignores the field anyway).
+- **Cluster**: the cluster message gains an optional `apis` object:
+
+  ```json
+  {"type":"cluster","brokers":[{"id":"gateway-1","nodeId":1,"alive":true}],"controllerId":1,
+   "apis":{"name":"iggy-kafka-gateway-0.2.0","features":false,"maxFrameBytes":8388608,
+     "keys":[{"key":0,"min":3,"max":9,"advertisedMin":0},{"key":1,"min":4,"max":12},{"key":18,"min":0,"max":3}]}}
+  ```
+
+  - Absent or `null`: the bridge's own Kafka 4.4 table, its features and
+    its bytes exactly as without this feature.
+  - `name`: for the bridge's log only.
+  - `keys`: each served key with the versions accepted, `min` to `max`.
+    `advertisedMin` (Produce only, below `min`): the minimum ApiVersions
+    reports (KAFKA-18659, see below).
+  - `features`: `false` reports no features in ApiVersions (no
+    `SupportedFeatures`, no `FinalizedFeatures`, no
+    `FinalizedFeaturesEpoch`); `true` or absent reports the bridge's own
+    (see version 4, "Features").
+  - `maxFrameBytes`: a request frame larger than this closes the
+    connection. Absent: the bridge's own cap, 100 MiB, which also bounds it.
+
+### What the bridge serves
+
+- The table replaces the Kafka one for every listener: in ApiVersions, as
+  the firewall (a key outside it, or a version outside its range, closes the
+  connection, as before), and for a too high ApiVersions version (above the
+  table's ApiVersions maximum: the v0 body with `35`). Rows go out sorted by
+  key.
+- The bridge serves `keys` intersected with what it can relay: a key it does
+  not relay is left out, a minimum below its own floor is raised, a maximum
+  above its own maximum is capped, a row with no version left is left out,
+  `advertisedMin` on a key other than Produce is ignored. Each is logged
+  once per table change and never advertised. A table without ApiVersions
+  (key 18) gets the bridge's own row for it.
+- Produce with `advertisedMin` below `min`: ApiVersions reports
+  `advertisedMin`; a request at a version in `[advertisedMin, min)` is read:
+  with `acks=0` it is dropped (no response, nothing relayed to the host),
+  any other `acks` closes the connection, as the gateway does
+  (`gateways/kafka/tests/version_firewall_tests.rs` in apache/iggy
+  `kafka-gateway-0.2.0`).
+- The ACL keys (29 to 31), which the bridge answers itself, are answered only
+  while the table lists them; otherwise they close the connection like any
+  unlisted key.
+- A change of what is served (the Kafka table to a host's table, back, or
+  one table to a different one) closes every client connection, as a host
+  leaving does, so each client negotiates ApiVersions again. The listeners
+  follow the brokers list as before. A cluster message with the same table
+  changes nothing. When the host leaves, the table goes back to Kafka's.

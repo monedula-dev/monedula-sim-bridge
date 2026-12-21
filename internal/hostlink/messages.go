@@ -53,6 +53,10 @@ type HelloMessage struct {
 	// MaxProtocolVersion is the highest version the host can speak
 	// (protocolVersion stays 4); 5 offers tables. Absent from older hosts.
 	MaxProtocolVersion int `json:"maxProtocolVersion,omitempty"`
+	// APITables offers served API tables (additive, at version 4 or 5,
+	// docs/protocol-v5.md "API tables"): the host may then send a cluster
+	// message's apis. Absent from older hosts.
+	APITables bool `json:"apiTables,omitempty"`
 }
 
 // WelcomeMessage answers a successful hello.
@@ -77,6 +81,11 @@ type WelcomeMessage struct {
 	// host then sends lightning.tables and answers lightning.query
 	// requests. Absent otherwise.
 	Lightning bool `json:"lightning,omitempty"`
+	// APITables tells the host that this bridge serves the API table a
+	// cluster message's apis carries (additive, at whatever version it
+	// pairs). Only when the hello offered it; absent otherwise, so a hello
+	// without it gets the welcome it got from 2.0.x.
+	APITables bool `json:"apiTables,omitempty"`
 }
 
 // RefusedMessage answers a hello with a wrong token or version.
@@ -107,6 +116,33 @@ type ClusterMessage struct {
 	// ids it learned of topics that are gone or recreated. Nil from an
 	// older host: the relay learns ids from metadata answers only.
 	Topics []TopicID `json:"topics"`
+	// APIs is the API table the host serves in place of the Kafka 4.4 one
+	// (additive; only from a host whose welcome said apiTables, else it is
+	// ignored). Nil: the Kafka 4.4 table, its features and bytes as 2.0.x.
+	APIs *APITable `json:"apis,omitempty"`
+}
+
+// APITable is a cluster message's apis: the served system's API surface.
+type APITable struct {
+	// Name is for logs ("iggy-kafka-gateway-0.2.0").
+	Name string `json:"name"`
+	// Features false: ApiVersions reports no features. Absent or true: the
+	// bridge's own (metadata.version, transaction.version).
+	Features *bool `json:"features,omitempty"`
+	// MaxFrameBytes caps a request frame (larger closes the connection);
+	// absent, the bridge's own 100 MiB.
+	MaxFrameBytes int `json:"maxFrameBytes,omitempty"`
+	// Keys are the served keys, each with the versions accepted.
+	Keys []APIKey `json:"keys"`
+}
+
+// APIKey is one row of an API table. AdvertisedMin, below Min, is the
+// minimum ApiVersions reports (Produce only, KAFKA-18659).
+type APIKey struct {
+	Key           int16  `json:"key"`
+	Min           int16  `json:"min"`
+	Max           int16  `json:"max"`
+	AdvertisedMin *int16 `json:"advertisedMin,omitempty"`
 }
 
 // TopicID is a topic's name and id, as the cluster message lists them.

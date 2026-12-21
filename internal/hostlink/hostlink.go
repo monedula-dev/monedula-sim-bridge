@@ -86,6 +86,9 @@ type session struct {
 	version int
 	// lightning: the welcome said "lightning" (version 5 only).
 	lightning bool
+	// apiTables: the hello offered served API tables and the welcome said
+	// so; a cluster message's apis is read only then.
+	apiTables bool
 }
 
 // Link is the bridge's side of the host WebSocket.
@@ -410,10 +413,12 @@ func (l *Link) handshake(s *session) bool {
 		s.version = TablesProtocolVersion
 		s.lightning = l.opts.Lightning
 	}
+	// Served API tables at either version, only when the host offers them.
+	s.apiTables = hello.APITables
 	// Welcome goes out under the lock so no request or conn event can overtake it.
 	ok := s.write(WelcomeMessage{Type: TypeWelcome, ProtocolVersion: s.version,
 		BridgeVersion: l.opts.BridgeVersion, BasePort: l.opts.BasePort, TickMs: int(l.opts.Tick / time.Millisecond), ControlBatches: true,
-		Tables: s.version >= TablesProtocolVersion, Lightning: s.lightning})
+		Tables: s.version >= TablesProtocolVersion, Lightning: s.lightning, APITables: s.apiTables})
 	l.mu.Unlock()
 	if !ok {
 		l.unpair(s)
@@ -472,6 +477,11 @@ func (l *Link) readLoop(s *session) {
 			var m ClusterMessage
 			if json.Unmarshal(data, &m) != nil {
 				continue
+			}
+			if !s.apiTables {
+				// A host that was not told the bridge serves API tables
+				// gets the Kafka table, as from a 2.0.x bridge.
+				m.APIs = nil
 			}
 			if m.Topics != nil {
 				l.mu.Lock()

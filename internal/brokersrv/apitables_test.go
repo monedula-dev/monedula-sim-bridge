@@ -308,7 +308,8 @@ func TestCapabilitiesCoverKafkaTable(t *testing.T) {
 
 // The ApiVersions answer with the Kafka 4.4 table (no served table: a host
 // without apiTables, or a cluster message without apis) is 2.0.x's, byte for
-// byte. These bodies were encoded by v2.0.0's code (main at 1e57aeb).
+// byte, but for Produce's advertised minimum (kafkaApiVersions). These
+// bodies were encoded by v2.0.0's code (main at 1e57aeb).
 var kafkaApiVersions20 = map[int16]string{
 	1: "00000000002700000003000d00010004001200020001000b00030000000d001200000005001600000005000a00000006" +
 		"000b00000009000e00000005000c00000004000d0000000500080002000a00090001000a001300020007002000010004" +
@@ -340,17 +341,39 @@ var kafkaApiVersions20 = map[int16]string{
 		"001900000004001a00000004001c00000004004400000001004100000000004200000002003d00000000001b00010002",
 }
 
+// kafkaApiVersions is 2.0.x's body with the one intended change since: the
+// first row, Produce, advertises minimum 0 instead of 3 (KAFKA-18659, as
+// Kafka 4.4.0 does). The row starts after the error code and the key count:
+// a 4-byte count below v3 (the too high answer is v0), a 1-byte compact
+// count from v3.
+func kafkaApiVersions(t *testing.T, v int16) string {
+	t.Helper()
+	b, err := hex.DecodeString(kafkaApiVersions20[v])
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := 6
+	if v >= 3 && v <= 4 {
+		row = 3
+	}
+	if key, min := binary.BigEndian.Uint16(b[row:]), binary.BigEndian.Uint16(b[row+2:]); key != 0 || min != 3 {
+		t.Fatalf("v%d: first row is key %d min %d, want Produce from 3", v, key, min)
+	}
+	binary.BigEndian.PutUint16(b[row+2:], 0)
+	return hex.EncodeToString(b)
+}
+
 func TestKafkaTableBytesUnchanged(t *testing.T) {
 	s := New(Options{})
-	for v, want := range kafkaApiVersions20 {
-		if got := hex.EncodeToString(apiVersionsResponse(v, s.features())); got != want {
+	for v := range kafkaApiVersions20 {
+		if got, want := hex.EncodeToString(apiVersionsResponse(v, s.features())), kafkaApiVersions(t, v); got != want {
 			t.Fatalf("ApiVersions v%d\n got %s\nwant %s", v, got, want)
 		}
 	}
 	// A served table and back: the Kafka table's bytes again.
 	s.SetAPITable(gatewayTable())
 	s.SetAPITable(nil)
-	if got := hex.EncodeToString(apiVersionsResponse(3, s.features())); got != kafkaApiVersions20[3] {
+	if got := hex.EncodeToString(apiVersionsResponse(3, s.features())); got != kafkaApiVersions(t, 3) {
 		t.Fatalf("after a served table, v3\n got %s", got)
 	}
 }

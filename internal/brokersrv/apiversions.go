@@ -75,6 +75,16 @@ func (e TableEntry) advertisedMin() int16 {
 // 65 DescribeTransactions, 66 ListTransactions, 61 DescribeProducers,
 // 27 WriteTxnMarkers.
 //
+// Produce is advertised from v0 and accepted from v3, as Kafka 4.4.0 does
+// (KAFKA-18659): ProduceRequest.json has "validVersions": "3-13" with "Due to
+// a bug in librdkafka, these versions have to be included in the api
+// versions response (see KAFKA-18659), but are rejected otherwise.";
+// ApiKeys.java sets PRODUCE_API_VERSIONS_RESPONSE_MIN_VERSION = 0, which
+// toApiVersion reports for PRODUCE on the broker (client) listener. A v0-v2
+// request fails RequestContext.parseRequest (InvalidRequestException) and
+// SocketServer's processChannelException closes the connection, whatever
+// its acks; so does the bridge (conn.prepare).
+//
 // Keys 61 and 27 are for kafka-transactions.sh find-hanging and abort: Kafka
 // lists both on its client listener ("listeners": ["broker"]), and the admin
 // client's abortTransaction sends WriteTxnMarkers to the partition leader,
@@ -86,7 +96,7 @@ func (e TableEntry) advertisedMin() int16 {
 // franz-go ServerSideBalancer). A setup whose real implementation lacks
 // KIP-848 answers the first heartbeat 35 UNSUPPORTED_VERSION from the host.
 var apiTable = []TableEntry{
-	{Key: 0, Min: 3, Max: 13},
+	{Key: 0, Min: 3, Max: 13, AdvertiseLower: true, AdvertisedMin: 0}, // KAFKA-18659, above
 	{Key: 1, Min: 4, Max: 18},
 	{Key: 2, Min: 1, Max: 11},
 	{Key: 3, Min: 0, Max: 13},

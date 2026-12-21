@@ -333,7 +333,8 @@ func TestApiVersionsV3AndClientEvent(t *testing.T) {
 		got[k.ApiKey] = [2]int16{k.MinVersion, k.MaxVersion}
 	}
 	wantTable := map[int16][2]int16{
-		0: {3, 13}, 1: {4, 18}, 2: {1, 11}, 3: {0, 13}, 18: {0, 5},
+		// Produce advertised from v0 and accepted from v3 (KAFKA-18659).
+		0: {0, 13}, 1: {4, 18}, 2: {1, 11}, 3: {0, 13}, 18: {0, 5},
 		22: {0, 5}, 10: {0, 6}, 11: {0, 9}, 14: {0, 5}, 12: {0, 4}, 13: {0, 5},
 		8: {2, 10}, 9: {1, 10}, 19: {2, 7}, 32: {1, 4}, 60: {0, 2}, 15: {0, 6}, 16: {0, 5},
 		69: {0, 1}, 35: {1, 5}, 55: {0, 2}, 44: {0, 1}, 33: {0, 2}, 37: {0, 3}, 20: {1, 6}, 42: {0, 3},
@@ -365,7 +366,7 @@ func TestApiVersionsV3AndClientEvent(t *testing.T) {
 		}
 	}
 	for _, e := range Table() {
-		if got[e.Key] != [2]int16{e.Min, e.Max} {
+		if got[e.Key] != [2]int16{e.advertisedMin(), e.Max} {
 			t.Fatalf("key %d = %v, want %v", e.Key, got[e.Key], e)
 		}
 		if e.Max > kmsg.RequestForKey(e.Key).MaxVersion() {
@@ -430,11 +431,33 @@ func TestVersionOutsideRangeClosesConnection(t *testing.T) {
 	c := dial(t, base, 1)
 	ev.wait(t, "open:c1")
 
-	req := kmsg.NewPtrProduceRequest()
-	req.Version = 0 // below the advertised minimum
+	req := kmsg.NewPtrFetchRequest()
+	req.Version = 3 // below the advertised minimum
 	sendReq(t, c, req, 1, str("x"))
 	expectClosed(t, c)
 	ev.wait(t, "close:c1")
+}
+
+// Kafka 4.4.0 advertises Produce from v0 (KAFKA-18659) and rejects v0-v2:
+// the connection closes whatever the acks, and nothing reaches the handler
+// (no acks=0 drop, which is the Iggy gateway's rule under a served table).
+func TestProduceBelowV3ClosesConnection(t *testing.T) {
+	h := &fakeHandler{}
+	_, ev, base := setup(t, h, Broker{NodeID: 1, Alive: true})
+	for i, acks := range []int16{0, 1, -1} {
+		c := dial(t, base, 1)
+		id := "c" + strconv.Itoa(i+1)
+		ev.wait(t, "open:"+id)
+		req := kmsg.NewPtrProduceRequest()
+		req.Version = int16(i) // v0, v1, v2
+		req.Acks = acks
+		sendReq(t, c, req, 1, str("x"))
+		expectClosed(t, c)
+		ev.wait(t, "close:"+id)
+	}
+	if h.callCount() != 0 {
+		t.Fatalf("%d requests reached the handler", h.callCount())
+	}
 }
 
 func TestApplyRemovesBrokerListenerAndConnections(t *testing.T) {

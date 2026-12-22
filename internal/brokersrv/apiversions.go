@@ -5,10 +5,25 @@ import "github.com/twmb/franz-go/pkg/kmsg"
 // TableEntry is one advertised API key with its supported version range.
 type TableEntry struct {
 	Key, Min, Max int16
+	// AdvertiseLower makes ApiVersions report AdvertisedMin (below Min) as
+	// the key's minimum while only Min and up are relayed: Produce's
+	// KAFKA-18659 quirk, as a served table's advertisedMin asks (see
+	// apitables.go for what a version in [AdvertisedMin, Min) gets).
+	AdvertiseLower bool
+	AdvertisedMin  int16
 }
 
-// apiTable is the only place the advertised API surface is defined (R3: one
-// static table for the baseline kafka-4.4-stable).
+// advertisedMin is the minimum ApiVersions reports for the key.
+func (e TableEntry) advertisedMin() int16 {
+	if e.AdvertiseLower && e.AdvertisedMin < e.Min {
+		return e.AdvertisedMin
+	}
+	return e.Min
+}
+
+// apiTable is the only place the Kafka API surface is defined (R3: one
+// static table for the baseline kafka-4.4-stable). A host may serve its own
+// table instead (apitables.go), cut to what this one and relayOnly relay.
 //
 // Source: apache/kafka tag 4.4.0,
 // clients/src/main/resources/common/message/*Request.json "validVersions":
@@ -149,11 +164,40 @@ const (
 type featureLevels struct {
 	txnVersion int16
 	epoch      int64
+	// apis is the host's served API table (the cluster message's apis,
+	// apitables.go); nil is the Kafka 4.4 table above.
+	apis *apiSet
 }
 
-// maxFor is a key's advertised maximum under the setup's features.
+// entries is the advertised table under f, in the order ApiVersions lists it.
+func (f featureLevels) entries() []TableEntry {
+	if f.apis != nil {
+		return f.apis.entries
+	}
+	return apiTable
+}
+
+// served reports whether a host's served table replaces the Kafka table.
+func (f featureLevels) served() bool { return f.apis != nil }
+
+// reportsFeatures reports whether ApiVersions v3+ carries the bridge's
+// features: the Kafka table always does, a served table unless it says
+// "features": false.
+func (f featureLevels) reportsFeatures() bool { return f.apis == nil || f.apis.features }
+
+// frameLimit is the largest request frame accepted; larger closes the conn.
+func (f featureLevels) frameLimit() int32 {
+	if f.apis != nil {
+		return f.apis.maxFrame
+	}
+	return maxFrame
+}
+
+// maxFor is a key's advertised maximum under the setup's features. A served
+// table's maxima are the host's (capped by what the bridge relays), so the
+// transaction version moves only the Kafka table's.
 func maxFor(e TableEntry, f featureLevels) int16 {
-	if f.txnVersion >= 2 && (e.Key == endTxnKey || e.Key == txnOffsetCommitKey) {
+	if !f.served() && f.txnVersion >= 2 && (e.Key == endTxnKey || e.Key == txnOffsetCommitKey) {
 		return txnPart2Max
 	}
 	return e.Max
@@ -161,11 +205,13 @@ func maxFor(e TableEntry, f featureLevels) int16 {
 
 const apiVersionsKey int16 = 18
 
-// Table returns a copy of the advertised table.
+// Table returns a copy of the Kafka 4.4 table, the one advertised while the
+// host serves no table of its own.
 func Table() []TableEntry { return append([]TableEntry(nil), apiTable...) }
 
-func lookupAPI(key int16) (TableEntry, bool) {
-	for _, e := range apiTable {
+// lookupAPI finds a key in the table advertised under f.
+func lookupAPI(key int16, f featureLevels) (TableEntry, bool) {
+	for _, e := range f.entries() {
 		if e.Key == key {
 			return e, true
 		}
@@ -177,21 +223,24 @@ func lookupAPI(key int16) (TableEntry, bool) {
 // maximum gets the v0 encoding with error 35 (UNSUPPORTED_VERSION), as Kafka
 // does.
 func apiVersionsResponse(reqVersion int16, f featureLevels) []byte {
-	e, _ := lookupAPI(apiVersionsKey)
+	e, _ := lookupAPI(apiVersionsKey, f)
 	resp := kmsg.NewPtrApiVersionsResponse()
 	resp.Version = reqVersion
 	if reqVersion > e.Max {
 		resp.Version = 0
 		resp.ErrorCode = 35
 	}
-	for _, t := range apiTable {
+	for _, t := range f.entries() {
 		k := kmsg.NewApiVersionsResponseApiKey()
 		k.ApiKey = t.Key
-		k.MinVersion = t.Min
+		k.MinVersion = t.advertisedMin()
 		k.MaxVersion = maxFor(t, f)
 		resp.ApiKeys = append(resp.ApiKeys, k)
 	}
-	if resp.ErrorCode == 0 && resp.Version >= 3 {
+	// A served table with "features": false reports none, and no
+	// FinalizedFeaturesEpoch (kmsg leaves the -1 default out), as the Iggy
+	// gateway's encode_response sets only the error code and the key rows.
+	if resp.ErrorCode == 0 && resp.Version >= 3 && f.reportsFeatures() {
 		sf := kmsg.NewApiVersionsResponseSupportedFeature()
 		sf.Name, sf.MinVersion, sf.MaxVersion = metadataVersionFeature, metadataVersionMin, metadataVersionLevel
 		resp.SupportedFeatures = append(resp.SupportedFeatures, sf)

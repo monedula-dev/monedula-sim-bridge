@@ -47,6 +47,9 @@ type Options struct {
 	Events   ConnEvents
 	// OnError receives listener bind errors; nil ignores them.
 	OnError func(error)
+	// Logf receives notes on a served API table (apitables.go): the rows
+	// it leaves out or cuts, and each change of table; nil discards them.
+	Logf func(format string, args ...any)
 }
 
 type noEvents struct{}
@@ -79,6 +82,14 @@ type Server struct {
 	// at every change so clients read the features again (protocol v4).
 	txnVersion    atomic.Int32
 	featuresEpoch atomic.Int64
+
+	// apis is the host's served API table, nil for the Kafka 4.4 table;
+	// tableIn is the table the host last sent, so the same one again is
+	// not built (or logged) again. tableMu orders SetAPITable calls.
+	apis    atomic.Pointer[apiSet]
+	tableMu sync.Mutex
+	tableIn *APITable
+	logf    func(format string, args ...any)
 }
 
 // SetTransactionVersion records the transaction.version the host's setup
@@ -94,7 +105,7 @@ func (s *Server) SetTransactionVersion(v int) {
 
 // features is what ApiVersions reports of the host's setup now.
 func (s *Server) features() featureLevels {
-	return featureLevels{txnVersion: int16(s.txnVersion.Load()), epoch: s.featuresEpoch.Load()}
+	return featureLevels{txnVersion: int16(s.txnVersion.Load()), epoch: s.featuresEpoch.Load(), apis: s.apis.Load()}
 }
 
 // New creates a Server with no listeners; call Apply to open them.
@@ -103,7 +114,11 @@ func New(opts Options) *Server {
 	if ev == nil {
 		ev = noEvents{}
 	}
-	return &Server{opts: opts, ev: ev, listeners: map[int]*listener{}, draining: map[*listener]struct{}{}}
+	logf := opts.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	return &Server{opts: opts, ev: ev, listeners: map[int]*listener{}, draining: map[*listener]struct{}{}, logf: logf}
 }
 
 // Apply opens listeners for alive brokers on 127.0.0.1:BasePort+NodeID-1 and

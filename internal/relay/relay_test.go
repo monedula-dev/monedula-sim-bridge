@@ -832,10 +832,12 @@ func TestProduceDroppedMessageLogged(t *testing.T) {
 	}
 }
 
-// Every advertised key except ApiVersions is relayed at every advertised
-// version: a default request gets a decodable fallback answer.
+// Every key the bridge can serve (the Kafka table and what a served API
+// table may list, brokersrv.Capabilities) except ApiVersions is relayed at
+// every version it relays: a default request gets a decodable fallback
+// answer.
 func TestEveryAdvertisedVersionAnswers(t *testing.T) {
-	for _, e := range brokersrv.Table() {
+	for _, e := range brokersrv.Capabilities() {
 		if e.Key == 18 {
 			continue
 		}

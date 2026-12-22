@@ -105,6 +105,7 @@ func New(opts Options) (*Bridge, error) {
 		Handler:  rl,
 		Events:   connEvents{Link: link, relay: rl},
 		OnError:  func(err error) { fmt.Fprintf(log, "monedula-sim-bridge: %v\n", err) },
+		Logf:     func(format string, args ...any) { fmt.Fprintf(log, "monedula-sim-bridge: "+format+"\n", args...) },
 	})
 	b := &Bridge{opts: opts, ln: ln, link: link, srv: srv}
 	if !opts.NoTables {
@@ -141,6 +142,9 @@ func New(opts Options) (*Bridge, error) {
 		b.applyMu.Lock()
 		defer b.applyMu.Unlock()
 		srv.Drain()
+		// The next host starts on the Kafka table until its cluster
+		// message says otherwise.
+		srv.SetAPITable(nil)
 		// The table mirror goes with its host: the catalog answers 503
 		// and every key NoSuchKey until a host pairs and pushes again.
 		if b.mirror != nil {
@@ -297,12 +301,33 @@ func (b *Bridge) applyClusters(stop <-chan struct{}) {
 			// A message read just before its host left must not reopen
 			// listeners after the unpair cleanup closed them.
 			if b.link.Paired() {
+				// A change of served table closes the client connections
+				// before the listeners follow the brokers.
+				b.srv.SetAPITable(apiTable(m.APIs))
 				b.srv.SetTransactionVersion(m.TransactionVersion)
 				b.srv.Apply(brokers)
 			}
 			b.applyMu.Unlock()
 		}
 	}
+}
+
+// apiTable converts a cluster message's apis for the listeners (nil: the
+// Kafka 4.4 table). An absent "features" reports the bridge's features.
+func apiTable(t *hostlink.APITable) *brokersrv.APITable {
+	if t == nil {
+		return nil
+	}
+	out := &brokersrv.APITable{Name: t.Name, Features: t.Features == nil || *t.Features, MaxFrameBytes: t.MaxFrameBytes,
+		Keys: make([]brokersrv.APIRange, 0, len(t.Keys))}
+	for _, k := range t.Keys {
+		r := brokersrv.APIRange{Key: k.Key, Min: k.Min, Max: k.Max}
+		if k.AdvertisedMin != nil {
+			r.HasAdvertisedMin, r.AdvertisedMin = true, *k.AdvertisedMin
+		}
+		out.Keys = append(out.Keys, r)
+	}
+	return out
 }
 
 // SlotFree reports whether a new host can pair now. After a host leaves, the

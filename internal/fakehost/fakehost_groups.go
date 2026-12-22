@@ -92,6 +92,9 @@ func (h *Host) initProducerID(raw json.RawMessage) (any, error) {
 		return map[string]any{"error": code, "producerId": -1, "producerEpoch": -1}
 	}
 	if req.TransactionalID != nil {
+		if h.gateway { // the Iggy gateway: a transactional id is 35
+			return fail(errUnsupportedVersion), nil
+		}
 		return h.initTxnProducer(*req.TransactionalID, req.TransactionTimeoutMs), nil
 	}
 	if req.ProducerID >= 0 { // epoch bump of an existing id
@@ -129,6 +132,10 @@ func (h *Host) findCoordinator(raw json.RawMessage) (any, error) {
 	}
 	out := []coordOut{}
 	for _, k := range req.Keys {
+		if h.gateway && req.KeyType == 1 { // the Iggy gateway: no transaction coordinator
+			out = append(out, coordOut{Key: k, Error: errTxnIDAuthFailed, NodeID: -1, Port: -1})
+			continue
+		}
 		node := h.coordinator(k)
 		if req.KeyType > 1 || node < 0 { // groups (0) and transactions (1) alike
 			out = append(out, coordOut{Key: k, Error: errCoordinatorUnavailable, NodeID: -1, Port: -1})

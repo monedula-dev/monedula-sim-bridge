@@ -8,7 +8,9 @@
 // replica in sync, and acks honoured at once (an append moves the high
 // watermark straight away). Groups have a single member at a time and
 // rebalance at once (fakehost_groups.go), with either protocol
-// (fakehost_consumer_group.go).
+// (fakehost_consumer_group.go). In gateway mode (DialGateway,
+// fakehost_gateway.go) it is one node serving Apache Iggy's Kafka gateway
+// 0.2.0 API table instead.
 package fakehost
 
 import (
@@ -95,6 +97,10 @@ type Host struct {
 	tables   bool // paired at version 5 with tables
 	// lightning: the welcome said lightning (protocol v5, additive)
 	lightning bool
+	// gateway: one node (nodeId 1) serving the Iggy gateway's table and
+	// refusals (fakehost_gateway.go); apiTables: the welcome said apiTables.
+	gateway   bool
+	apiTables bool
 	done      chan struct{}
 
 	mu          sync.Mutex
@@ -123,13 +129,13 @@ type Host struct {
 // Dial connects to the bridge at wsAddr (host:port), pairs with code at
 // protocol version 4 and sends the initial cluster message.
 func Dial(ctx context.Context, wsAddr, code string) (*Host, error) {
-	return dial(ctx, wsAddr, code, 0)
+	return dial(ctx, wsAddr, code, 0, false)
 }
 
 // DialTables is Dial offering maxProtocolVersion 5 (tables); Tables reports
 // whether the bridge's welcome accepted it.
 func DialTables(ctx context.Context, wsAddr, code string) (*Host, error) {
-	return dial(ctx, wsAddr, code, 5)
+	return dial(ctx, wsAddr, code, 5, false)
 }
 
 // Tables reports whether the bridge paired at version 5 with tables.
@@ -159,7 +165,7 @@ func (h *Host) SendRaw(ctx context.Context, b []byte) error {
 	return h.c.Write(ctx, websocket.MessageText, b)
 }
 
-func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, error) {
+func dial(ctx context.Context, wsAddr, code string, maxVersion int, gateway bool) (*Host, error) {
 	hdr := http.Header{}
 	hdr.Set("Origin", Origin)
 	c, _, err := websocket.Dial(ctx, "ws://"+wsAddr+"/", &websocket.DialOptions{HTTPHeader: hdr})
@@ -181,12 +187,21 @@ func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, erro
 		seqs:        map[seqKey]*seqState{},
 		groups:      map[string]*group{},
 		txns:        map[string]*txn{},
+		gateway:     gateway,
 	}
-	h.addTopic("orders", 1, 2, 3)
+	if gateway {
+		h.alive = map[int]bool{1: true}
+		h.addTopic("orders", 1, 1, 1)
+	} else {
+		h.addTopic("orders", 1, 2, 3)
+	}
 
 	hello := map[string]any{"type": "hello", "protocolVersion": 4, "token": code, "kafkaBaseline": "kafka-4.4-stable"}
 	if maxVersion > 0 {
 		hello["maxProtocolVersion"] = maxVersion
+	}
+	if gateway {
+		hello["apiTables"] = true
 	}
 	if err := h.send(ctx, hello); err != nil {
 		c.CloseNow()
@@ -203,6 +218,7 @@ func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, erro
 		BasePort  int    `json:"basePort"`
 		Tables    bool   `json:"tables"`
 		Lightning bool   `json:"lightning"`
+		APITables bool   `json:"apiTables"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil || w.Type != "welcome" {
 		c.CloseNow()
@@ -211,6 +227,7 @@ func dial(ctx context.Context, wsAddr, code string, maxVersion int) (*Host, erro
 	h.basePort = w.BasePort
 	h.tables = w.Tables
 	h.lightning = w.Lightning
+	h.apiTables = w.APITables
 	if err := h.SendCluster(ctx); err != nil {
 		c.CloseNow()
 		return nil, err
@@ -230,8 +247,12 @@ func (h *Host) AddTopic(name string, leaders ...int) {
 
 func (h *Host) addTopic(name string, leaders ...int) {
 	t := &topic{id: TopicID(name)}
+	replicas := []int{1, 2, 3}
+	if h.gateway {
+		replicas = []int{1} // the gateway is every partition's only replica
+	}
 	for _, l := range leaders {
-		t.parts = append(t.parts, &partition{leader: l, replicas: []int{1, 2, 3}})
+		t.parts = append(t.parts, &partition{leader: l, replicas: replicas})
 	}
 	h.topics[name] = t
 }
@@ -383,14 +404,26 @@ func (h *Host) SendCluster(ctx context.Context) error {
 	}
 	var brokers []broker
 	controller := -1
-	for id := 1; id <= 3; id++ {
-		brokers = append(brokers, broker{ID: "broker-" + strconv.Itoa(id), NodeID: id, Alive: h.alive[id]})
-		if h.alive[id] && controller < 0 {
-			controller = id
+	if h.gateway {
+		brokers = append(brokers, broker{ID: "gateway-1", NodeID: 1, Alive: h.alive[1]})
+		if h.alive[1] {
+			controller = 1
+		}
+	} else {
+		for id := 1; id <= 3; id++ {
+			brokers = append(brokers, broker{ID: "broker-" + strconv.Itoa(id), NodeID: id, Alive: h.alive[id]})
+			if h.alive[id] && controller < 0 {
+				controller = id
+			}
 		}
 	}
+	gatewayTable := h.gateway && h.apiTables
 	h.mu.Unlock()
-	return h.send(ctx, map[string]any{"type": "cluster", "brokers": brokers, "controllerId": controller})
+	m := map[string]any{"type": "cluster", "brokers": brokers, "controllerId": controller}
+	if gatewayTable {
+		m["apis"] = GatewayAPIs()
+	}
+	return h.send(ctx, m)
 }
 
 // TopicID derives a stable UUID (version 8 layout) from a topic name.
@@ -485,6 +518,8 @@ func (h *Host) handle(m request) {
 		body, err = h.describeConfigs(m.Body)
 	case "describeCluster":
 		body, err = h.describeCluster()
+	case "offsetDelete":
+		body, err = h.offsetDelete(m.NodeID, m.Body)
 	case "addPartitionsToTxn":
 		body, err = h.addPartitionsToTxn(m.Body)
 	case "addOffsetsToTxn":

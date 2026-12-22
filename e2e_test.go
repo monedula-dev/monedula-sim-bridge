@@ -108,8 +108,18 @@ func pair(t *testing.T, wsAddr string) *fakehost.Host {
 
 // start runs a bridge on a free port range, pairs a fake host and waits for
 // the three broker listeners. A bind collision retries on a new range.
-func start(t *testing.T) *env {
+func start(t *testing.T) *env { return startMode(t, false) }
+
+// startGateway is start with the fake host in gateway mode: Apache Iggy's
+// Kafka gateway 0.2.0 table, served on one listener (node 1).
+func startGateway(t *testing.T) *env { return startMode(t, true) }
+
+func startMode(t *testing.T, gateway bool) *env {
 	t.Helper()
+	dialHost, nodes := fakehost.Dial, 3
+	if gateway {
+		dialHost, nodes = fakehost.DialGateway, 1
+	}
 	for attempt := 0; attempt < 10; attempt++ {
 		base, ok := freeBase()
 		if !ok {
@@ -133,23 +143,33 @@ func start(t *testing.T) *env {
 		}
 		e := &env{t: t, b: b, base: base}
 		ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
-		h, err := fakehost.Dial(ctx2, b.Addr(), code)
+		h, err := dialHost(ctx2, b.Addr(), code)
 		cancel2()
 		if err != nil {
 			stop()
 			t.Fatalf("pair: %v", err)
 		}
 		e.host = h
-		up := func() bool { return canDial(e.addr(1)) && canDial(e.addr(2)) && canDial(e.addr(3)) }
+		up := func() bool {
+			for n := 1; n <= nodes; n++ {
+				if !canDial(e.addr(n)) {
+					return false
+				}
+			}
+			return true
+		}
+		// The log also carries the served API table's notes: only a
+		// listener's bind error means a port was taken.
+		bindErr := func() bool { return strings.Contains(log.String(), "listen tcp") }
 		deadline := time.Now().Add(5 * time.Second)
 		ready := false
-		for log.String() == "" && !ready && time.Now().Before(deadline) {
+		for !bindErr() && !ready && time.Now().Before(deadline) {
 			if ready = up(); !ready {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
 		time.Sleep(20 * time.Millisecond) // let Apply report any bind error
-		if log.String() != "" {
+		if bindErr() {
 			h.Close()
 			stop()
 			continue // a port was taken meanwhile; try another range
@@ -163,7 +183,7 @@ func start(t *testing.T) *env {
 		t.Cleanup(h.Close) // runs before stop
 		return e
 	}
-	t.Fatal("no free port range for three brokers")
+	t.Fatal("no free port range for the brokers")
 	return nil
 }
 
@@ -1125,5 +1145,222 @@ func TestOffsetCommitStaleMemberEpoch(t *testing.T) {
 	}
 	if code := resp.Topics[0].Partitions[0].ErrorCode; code != kerr.StaleMemberEpoch.Code {
 		t.Fatalf("stale commit answered %d, want %d", code, kerr.StaleMemberEpoch.Code)
+	}
+}
+
+// ---------- Apache Iggy's Kafka gateway: a served API table ----------
+
+// gwClient builds a kgo client against the gateway's one listener with kgo's
+// producer defaults (idempotent writes: the gateway hands out producer ids).
+func (e *env) gwClient(opts ...kgo.Opt) *kgo.Client {
+	e.t.Helper()
+	base := []kgo.Opt{
+		kgo.SeedBrokers(e.addr(1)),
+		kgo.MetadataMinAge(50 * time.Millisecond),
+		kgo.FetchMaxWait(200 * time.Millisecond),
+		kgo.DialTimeout(time.Second),
+		kgo.RetryBackoffFn(func(int) time.Duration { return 50 * time.Millisecond }),
+	}
+	cl, err := kgo.NewClient(append(base, opts...)...)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(cl.Close)
+	return cl
+}
+
+// gwGroupClient is a group consumer of orders with explicit commits.
+func (e *env) gwGroupClient(clientID, group string, opts ...kgo.Opt) *kgo.Client {
+	return e.gwClient(append([]kgo.Opt{
+		kgo.ClientID(clientID),
+		kgo.ConsumerGroup(group),
+		kgo.ConsumeTopics("orders"),
+		kgo.DisableAutoCommit(),
+		kgo.SessionTimeout(6 * time.Second),
+		kgo.HeartbeatInterval(500 * time.Millisecond),
+		kgo.RebalanceTimeout(5 * time.Second),
+	}, opts...)...)
+}
+
+// The gateway's table reaches franz-go (24 keys, Produce advertised from v0,
+// no ConsumerGroupHeartbeat, no transactions, no features), and records
+// produced by an idempotent producer are consumed back from every partition.
+func TestGatewayProduceAndConsume(t *testing.T) {
+	e := startGateway(t)
+	ctx := ctx15(t)
+	if !e.host.APITables() {
+		t.Fatal("the welcome did not say apiTables")
+	}
+	vs, err := kadm.NewClient(e.gwClient()).ApiVersions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sorted := vs.Sorted()
+	if len(sorted) != 1 || sorted[0].NodeID != 1 || sorted[0].Err != nil {
+		t.Fatalf("api versions %+v", sorted)
+	}
+	v := sorted[0]
+	if n := len(v.Raw().ApiKeys); n != 24 {
+		t.Fatalf("%d keys, want the gateway's 24", n)
+	}
+	if lo, hi, ok := v.KeyVersions(0); !ok || lo != 0 || hi != 9 {
+		t.Fatalf("Produce %d-%d %v, want 0-9", lo, hi, ok)
+	}
+	for _, k := range []int16{21, 24, 26, 29, 68} {
+		if _, _, ok := v.KeyVersions(k); ok {
+			t.Fatalf("key %d advertised", k)
+		}
+	}
+	if len(v.Raw().FinalizedFeatures) != 0 {
+		t.Fatalf("features %+v", v.Raw().FinalizedFeatures)
+	}
+
+	prod := e.gwClient(kgo.DefaultProduceTopic("orders"), kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	want := map[string]bool{}
+	for i := 0; i < 9; i++ {
+		produce(t, prod, int32(i%3), fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
+		want[fmt.Sprintf("v%d", i)] = true
+	}
+	if e.host.IdempotentBatches() == 0 {
+		t.Fatal("the producer was not idempotent")
+	}
+	offs := map[int32]kgo.Offset{0: kgo.NewOffset().AtStart(), 1: kgo.NewOffset().AtStart(), 2: kgo.NewOffset().AtStart()}
+	cons := e.gwClient(kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{"orders": offs}))
+	for _, r := range pollN(t, cons, 9) {
+		if !want[string(r.Value)] {
+			t.Fatalf("unexpected or repeated record %s", r.Value)
+		}
+		delete(want, string(r.Value))
+	}
+}
+
+// A group consumer commits what it read; a second consumer of the group
+// resumes after the commits and reads only the record produced since.
+func TestGatewayGroupCommitResume(t *testing.T) {
+	e := startGateway(t)
+	ctx := ctx15(t)
+	prod := e.gwClient(kgo.DefaultProduceTopic("orders"))
+	for i := 0; i < 6; i++ {
+		produce(t, prod, -1, fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
+	}
+	c1 := e.gwGroupClient("first", "g1")
+	if got := pollN(t, c1, 6); len(got) != 6 {
+		t.Fatalf("read %d records, want 6", len(got))
+	}
+	if err := c1.CommitUncommittedOffsets(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	c1.Close()
+	produce(t, prod, -1, "k6", "v6")
+	got := pollN(t, e.gwGroupClient("second", "g1"), 1)
+	if len(got) != 1 || string(got[0].Value) != "v6" {
+		t.Fatalf("the second consumer read %d records (first %q), want only v6", len(got), got[0].Value)
+	}
+}
+
+// OffsetDelete (key 47, relayed because the served table lists it) through
+// kadm: refused with 86 while a member of the group subscribes to the topic,
+// then the committed offset goes once the group is empty.
+func TestGatewayDeleteOffsets(t *testing.T) {
+	e := startGateway(t)
+	ctx := ctx15(t)
+	prod := e.gwClient(kgo.DefaultProduceTopic("orders"), kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	produce(t, prod, 0, "k", "v")
+	c := e.gwGroupClient("del", "gd")
+	pollN(t, c, 1)
+	if err := c.CommitUncommittedOffsets(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	adm := kadm.NewClient(e.gwClient())
+	set := kadm.TopicsSet{"orders": {0: struct{}{}}}
+	res, err := adm.DeleteOffsets(ctx, "gd", set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perr, ok := res.Lookup("orders", 0); !ok || !errors.Is(perr, kerr.GroupSubscribedToTopic) {
+		t.Fatalf("with a subscribed member: %v %v, want GROUP_SUBSCRIBED_TO_TOPIC", perr, ok)
+	}
+	c.Close()
+	res, err = adm.DeleteOffsets(ctx, "gd", set)
+	if err != nil || res.Error() != nil {
+		t.Fatalf("delete: %v %v", err, res.Error())
+	}
+	if e.host.Seen("offsetDelete") != 2 {
+		t.Fatalf("host saw %d offsetDelete requests, want 2", e.host.Seen("offsetDelete"))
+	}
+	committed, err := adm.FetchOffsets(ctx, "gd")
+	if err != nil || committed.Error() != nil {
+		t.Fatalf("fetch offsets: %v %v", err, committed.Error())
+	}
+	if o, ok := committed.Lookup("orders", 0); ok && o.At >= 0 {
+		t.Fatalf("orders/0 still committed at %d", o.At)
+	}
+}
+
+// DeleteRecords (key 21) is not in the gateway's table: kadm fails before
+// sending anything, and no request reaches the host.
+func TestGatewayDeleteRecordsNeverSent(t *testing.T) {
+	e := startGateway(t)
+	ctx := ctx15(t)
+	produce(t, e.gwClient(kgo.DefaultProduceTopic("orders"), kgo.RecordPartitioner(kgo.ManualPartitioner())), 0, "k", "v")
+	var os kadm.Offsets
+	os.Add(kadm.Offset{Topic: "orders", Partition: 0, At: 1})
+	res, err := kadm.NewClient(e.gwClient()).DeleteRecords(ctx, os)
+	if err == nil {
+		err = res.Error()
+	}
+	if err == nil {
+		t.Fatal("DeleteRecords succeeded against the gateway's table")
+	}
+	// franz-go's errBrokerTooOld (unexported): the key is not advertised,
+	// so it refuses to send the request.
+	if !strings.Contains(err.Error(), "broker is too old") {
+		t.Fatalf("DeleteRecords failed with %v, want franz-go's refusal of an unadvertised key", err)
+	}
+	if e.host.Seen("deleteRecords") != 0 {
+		t.Fatalf("host saw %d deleteRecords requests", e.host.Seen("deleteRecords"))
+	}
+}
+
+// A transactional franz-go producer fails against the gateway: its first
+// step, FindCoordinator with key type 1, is answered 53
+// TRANSACTIONAL_ID_AUTHORIZATION_FAILED (the gateway's refusal, fatal for
+// franz-go), so it never sends InitProducerId and nothing transactional
+// reaches the host.
+func TestGatewayTransactionalProducerFails(t *testing.T) {
+	e := startGateway(t)
+	ctx := ctx15(t)
+	cl := e.gwClient(kgo.TransactionalID("tx-gw"), kgo.DefaultProduceTopic("orders"), kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	var err error
+	if err = cl.BeginTransaction(); err == nil {
+		err = cl.ProduceSync(ctx, &kgo.Record{Partition: 0, Value: []byte("v")}).FirstErr()
+	}
+	if err == nil {
+		t.Fatal("a transactional produce succeeded against the gateway's table")
+	}
+	if !errors.Is(err, kerr.TransactionalIDAuthorizationFailed) || e.host.Seen("findCoordinator") == 0 {
+		t.Fatalf("transactional producer failed with %v after %d findCoordinator requests, want 53 from FindCoordinator",
+			err, e.host.Seen("findCoordinator"))
+	}
+	for _, api := range []string{"initProducerId", "produce", "addPartitionsToTxn", "endTxn"} {
+		if e.host.Seen(api) != 0 {
+			t.Fatalf("host saw %d %s requests", e.host.Seen(api), api)
+		}
+	}
+}
+
+// franz-go with ServerSideBalancer (KIP-848) and key 68 absent from the
+// table: it never sends ConsumerGroupHeartbeat and runs the classic protocol
+// (kgo's should848 needs the key advertised), consuming as usual.
+func TestGatewayServerSideBalancerFallsBackToClassic(t *testing.T) {
+	e := startGateway(t)
+	produce(t, e.gwClient(kgo.DefaultProduceTopic("orders"), kgo.RecordPartitioner(kgo.ManualPartitioner())), 1, "k", "v")
+	c := e.gwGroupClient("ssb", "g848", kgo.ServerSideBalancer())
+	if got := pollN(t, c, 1); string(got[0].Value) != "v" {
+		t.Fatalf("read %q", got[0].Value)
+	}
+	if e.host.Seen("consumerGroupHeartbeat") != 0 || e.host.Seen("joinGroup") == 0 || e.host.Seen("syncGroup") == 0 {
+		t.Fatalf("heartbeats %d, joins %d, syncs %d: want the classic protocol only",
+			e.host.Seen("consumerGroupHeartbeat"), e.host.Seen("joinGroup"), e.host.Seen("syncGroup"))
 	}
 }

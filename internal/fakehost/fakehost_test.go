@@ -2,7 +2,10 @@ package fakehost
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
+
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 func newTestHost() *Host {
@@ -169,5 +172,47 @@ func TestTxnOffsetsPendingUntilCommit(t *testing.T) {
 	initPID(t, h, `{"transactionalId":"tx","producerId":-1,"producerEpoch":-1}`)
 	if m := call(t, h.endTxn, `{"transactionalId":"tx","producerId":4001,"producerEpoch":0,"committed":true}`); m["error"] != 90.0 {
 		t.Fatalf("fenced endTxn %v", m)
+	}
+}
+
+// Gateway mode: offsetDelete deletes an empty group's offsets, answers 86
+// for a topic a member subscribes to, 3 for an unknown partition and 69 for
+// an unknown group; FindCoordinator key type 1 answers 53 and InitProducerId
+// with a transactional id 35, as the Iggy gateway.
+func TestGatewayOffsetDeleteAndRefusals(t *testing.T) {
+	h := newTestHost()
+	h.gateway = true
+	h.alive = map[int]bool{1: true}
+	h.addTopic("orders", 1, 1, 1)
+	g := h.groupFor("g")
+	g.offsets["orders"] = map[int32]commit{0: {offset: 5}, 1: {offset: 7}}
+	del := func(nodeID int) func(json.RawMessage) (any, error) {
+		return func(raw json.RawMessage) (any, error) { return h.offsetDelete(nodeID, raw) }
+	}
+	m := call(t, del(1), `{"group":"g","topics":[{"name":"orders","partitions":[0,9]}]}`)
+	b, _ := json.Marshal(m)
+	if string(b) != `{"error":0,"topics":[{"name":"orders","partitions":[{"error":0,"partition":0},{"error":3,"partition":9}]}]}` {
+		t.Fatalf("delete: %s", b)
+	}
+	if _, ok := g.offsets["orders"][0]; ok || g.offsets["orders"][1].offset != 7 {
+		t.Fatalf("offsets after delete: %v", g.offsets)
+	}
+	md := kmsg.NewConsumerMemberMetadata()
+	md.Topics = []string{"orders"}
+	g.members = map[string]*member{"m1": {metadata: md.AppendTo(nil)}}
+	if m := call(t, del(1), `{"group":"g","topics":[{"name":"orders","partitions":[1]}]}`); fmt.Sprint(m["topics"]) != "[map[name:orders partitions:[map[error:86 partition:1]]]]" {
+		t.Fatalf("subscribed: %v", m)
+	}
+	if m := call(t, del(1), `{"group":"nope","topics":[]}`); m["error"] != 69.0 {
+		t.Fatalf("unknown group: %v", m)
+	}
+	if m := call(t, h.findCoordinator, `{"keyType":1,"keys":["tx"]}`); fmt.Sprint(m["coordinators"]) != "[map[error:53 host: key:tx nodeId:-1 port:-1]]" {
+		t.Fatalf("transaction coordinator: %v", m)
+	}
+	if m := initPID(t, h, `{"transactionalId":"tx","producerId":-1,"producerEpoch":-1}`); m["error"] != 35.0 {
+		t.Fatalf("transactional id: %v", m)
+	}
+	if m := initPID(t, h, `{"transactionalId":null,"producerId":-1,"producerEpoch":-1}`); m["error"] != 0.0 {
+		t.Fatalf("idempotent id: %v", m)
 	}
 }

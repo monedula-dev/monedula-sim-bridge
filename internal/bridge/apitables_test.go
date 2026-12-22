@@ -122,10 +122,10 @@ func TestServedAPITable(t *testing.T) {
 		apis  string
 		keys  int
 	}{
-		{"offered, gateway apis", true, gatewayAPIs, 23},
+		{"offered, gateway apis", true, gatewayAPIs, 24},
 		{"offered, no apis: reset when the host left", true, "", 39},
 		{"not offered, apis ignored", false, gatewayAPIs, 39},
-		{"offered, gateway apis again", true, gatewayAPIs, 23},
+		{"offered, gateway apis again", true, gatewayAPIs, 24},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			waitFor(t, "pairing slot", b.SlotFree)
@@ -141,7 +141,7 @@ func TestServedAPITable(t *testing.T) {
 			if len(got) != c.keys {
 				t.Fatalf("served %d keys, want %d: %v", len(got), c.keys, got)
 			}
-			if c.keys == 23 && (got[0] != [2]int16{0, 9} || got[18] != [2]int16{0, 3}) {
+			if c.keys == 24 && (got[0] != [2]int16{0, 9} || got[18] != [2]int16{0, 3}) {
 				t.Fatalf("Produce %v ApiVersions %v", got[0], got[18])
 			}
 			host.CloseNow()

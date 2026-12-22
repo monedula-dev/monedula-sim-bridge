@@ -24,8 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are answered only while the table lists them. A change of table closes
   every client connection so clients negotiate again; the table goes back to
   Kafka's when the host leaves. Serving Apache Iggy's Kafka gateway 0.2.0
-  table, ApiVersions v3 and v1 match the gateway's own golden bytes but
-  for OffsetDelete's row, which this bridge does not relay yet.
+  table, ApiVersions v3 and v1 match the gateway's own golden bytes.
+- OffsetDelete (key 47, v0) relayed as the new request `offsetDelete`
+  (`{"group":"g","topics":[{"name":"t","partitions":[0]}]}`, answered with a
+  group-level `error` and per-partition codes), only when a served API table
+  lists it; the Kafka 4.4 table does not advertise it.
+- `internal/fakehost` gains a gateway mode (`DialGateway`: one node, Apache
+  Iggy's Kafka gateway 0.2.0 table, its refusals of transactions), and the
+  end-to-end tests run franz-go against it.
 
 ## [2.0.0] - 2026-12-11
 

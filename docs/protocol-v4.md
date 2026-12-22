@@ -133,7 +133,10 @@ Host -> bridge: `{"type":"response","id":17,"body":{}}`.
   answer it.
 - The bridge answers `ApiVersions` itself and never forwards it. It advertises
   exactly the APIs this document lists, each from Kafka 4.x's minimum version
-  up to the lower of Kafka 4.x's and `kmsg`'s maximum.
+  up to the lower of Kafka 4.x's and `kmsg`'s maximum. Produce is advertised
+  from v0 and accepted from v3, as Kafka 4.4.0 does (KAFKA-18659: librdkafka
+  needs v0 in the list); a Produce v0 to v2 closes the connection, whatever
+  its `acks`.
   A host whose hello offers `apiTables` may replace this table with its own
   (see "API tables" in [version 5](protocol-v5.md); it applies at version 4
   too).

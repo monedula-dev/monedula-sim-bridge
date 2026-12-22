@@ -70,16 +70,13 @@ var relayOnly = []TableEntry{
 // capability is what the bridge can serve of a key: Min to Max relayed (or,
 // for ApiVersions and the ACL keys, answered by the bridge), and for Produce
 // the versions below Min it can read (kmsg decodes Produce v0-v2) to apply
-// the rule above.
+// the rule above: the Kafka table's own AdvertisedMin 0.
 func capability(key int16) (TableEntry, bool) {
 	for _, e := range apiTable {
 		if e.Key == key {
 			// The relay handles EndTxn and TxnOffsetCommit v5 (transaction
 			// version 2), whatever the Kafka table advertises now.
 			e.Max = maxFor(e, featureLevels{txnVersion: transactionVersionMax})
-			if key == produceKey {
-				e.AdvertiseLower, e.AdvertisedMin = true, 0
-			}
 			return e, true
 		}
 	}

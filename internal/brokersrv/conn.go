@@ -339,7 +339,8 @@ func (c *conn) prepare(frame []byte, s *slot) (run func(context.Context), ok boo
 		// Produce below its minimum, advertised only for KAFKA-18659. Under
 		// a served table (the Iggy gateway's rule) acks=0 is read and
 		// dropped: no response, nothing relayed; any other acks closes the
-		// connection. The Kafka table closes it whatever the acks.
+		// connection. The Kafka table closes it whatever the acks, as
+		// Kafka 4.4.0 does (apiversions.go).
 		if !f.served() || h.key != produceKey {
 			return nil, false
 		}

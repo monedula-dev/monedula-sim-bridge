@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Iggy's Kafka gateway 0.2.0 table, its refusals of transactions), and the
   end-to-end tests run franz-go against it.
 
+### Fixed
+
+- ApiVersions advertises Produce from v0, as Apache Kafka 4.4.0 does
+  (KAFKA-18659: `ProduceRequest.json` accepts 3-13, and
+  `ApiKeys.PRODUCE_API_VERSIONS_RESPONSE_MIN_VERSION` reports 0 on the client
+  listener because librdkafka needs it); it advertised v3. Produce v0 to v2
+  still closes the connection, whatever its `acks`, as Kafka rejects them.
+  The Kafka table's ApiVersions bytes change by that one value.
+
 ## [2.0.0] - 2026-12-11
 
 ### Changed

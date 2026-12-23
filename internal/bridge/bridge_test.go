@@ -260,7 +260,9 @@ func TestBridgeEndToEnd(t *testing.T) {
 		t.Fatal("listener still accepting after the host left")
 	}
 
-	// A new host pairs and its cluster opens the listener again.
+	// A new host pairs and its cluster opens the listener again. The listener
+	// closes a moment before the old host's slot is free ("busy" until then).
+	waitFor(t, "pairing slot", b.SlotFree)
 	startHost(t, b.Addr(), base)
 	waitFor(t, "listener reopen", func() bool { return canDial(brokerAddr) })
 

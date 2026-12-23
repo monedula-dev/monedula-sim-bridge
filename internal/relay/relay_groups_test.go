@@ -627,6 +627,46 @@ func TestOffsetFetchV1GroupErrorPerPartition(t *testing.T) {
 	}
 }
 
+// From v2 a group error is the group's code alone, with no topics, whatever
+// the request named, as in Kafka (OffsetFetchResponse.groupError).
+func TestOffsetFetchGroupErrorHasNoTopics(t *testing.T) {
+	for v := int16(2); v <= 10; v++ {
+		f := &fakeHost{}
+		r := New(f)
+		learn(t, r, f)
+		f.answer(`{"requireStable":false,"groups":[{"groupId":"g1","error":16,"topics":[]}]}`)
+		req := kmsg.NewPtrOffsetFetchRequest()
+		if v < 8 {
+			req.Group = "g1"
+			rt := kmsg.NewOffsetFetchRequestTopic()
+			rt.Topic, rt.Partitions = "orders", []int32{0, 1}
+			req.Topics = []kmsg.OffsetFetchRequestTopic{rt}
+		} else {
+			g := kmsg.NewOffsetFetchRequestGroup()
+			g.Group = "g1"
+			known := kmsg.NewOffsetFetchRequestGroupTopic()
+			known.Topic, known.TopicID, known.Partitions = "orders", ordersID, []int32{0, 1}
+			g.Topics = append(g.Topics, known)
+			if v >= 10 {
+				unknown := kmsg.NewOffsetFetchRequestGroupTopic()
+				unknown.TopicID, unknown.Partitions = [16]byte{3}, []int32{0}
+				g.Topics = append(g.Topics, unknown)
+			}
+			req.Groups = []kmsg.OffsetFetchRequestGroup{g}
+		}
+		b, _ := do(t, r, req, v)
+		resp := kmsg.NewPtrOffsetFetchResponse()
+		decode(t, resp, v, b)
+		code, topics := resp.ErrorCode, len(resp.Topics)
+		if v >= 8 {
+			code, topics = resp.Groups[0].ErrorCode, len(resp.Groups[0].Topics)
+		}
+		if code != 16 || topics != 0 {
+			t.Errorf("v%d: code %d, %d topics", v, code, topics)
+		}
+	}
+}
+
 func TestOffsetFetchBatched(t *testing.T) {
 	f := (&fakeHost{}).answer(`{"requireStable":false,"groups":[` +
 		`{"groupId":"g1","error":0,"topics":[{"name":"orders","partitions":[{"partition":0,"offset":42,"metadata":null,"error":0}]}]},` +
@@ -702,7 +742,7 @@ func TestOffsetFetchFallback(t *testing.T) {
 		b, _ := do(t, r, req, 7)
 		resp := kmsg.NewPtrOffsetFetchResponse()
 		decode(t, resp, 7, b)
-		if resp.ErrorCode != 15 || resp.Topics[0].Partitions[0].ErrorCode != 15 || resp.Topics[0].Partitions[0].Offset != -1 {
+		if resp.ErrorCode != 15 || len(resp.Topics) != 0 {
 			t.Fatalf("%v v7: %+v", err, resp)
 		}
 
@@ -718,7 +758,7 @@ func TestOffsetFetchFallback(t *testing.T) {
 		resp = kmsg.NewPtrOffsetFetchResponse()
 		decode(t, resp, 9, b)
 		rg := resp.Groups
-		if len(rg) != 1 || rg[0].ErrorCode != 15 || len(rg[0].Topics) != 1 || rg[0].Topics[0].Partitions[0].ErrorCode != 15 {
+		if len(rg) != 1 || rg[0].ErrorCode != 15 || len(rg[0].Topics) != 0 {
 			t.Fatalf("%v v9: %+v", err, resp)
 		}
 	}

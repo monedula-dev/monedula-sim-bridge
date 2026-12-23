@@ -598,6 +598,11 @@ func (r *Relay) offsetFetch(h *hostCall, body []byte) ([]byte, bool, error) {
 		if a == nil { // timeout, no host, or the host left the group out
 			a = &offsetAnswerGroup{GroupID: g.id, hostError: hostError{Error: errCoordinatorNotAvailable}}
 		}
+		// From v2 a group error is the group's code alone, with no topics, as
+		// Kafka answers it (OffsetFetchResponse.groupError).
+		if a.Error != 0 && h.version >= 2 {
+			return a.Error, nil
+		}
 		var topics []offsetTopicResult
 		if g.topics == nil {
 			// All topics: the host's list; ids from the map, and a topic
@@ -625,7 +630,7 @@ func (r *Relay) offsetFetch(h *hostCall, body []byte) ([]byte, bool, error) {
 				case !t.known:
 					ap = offsetAnswerPartition{Partition: p, Offset: -1, hostError: hostError{Error: errUnknownTopicID}}
 				case !found:
-					// Not committed, or a group error that v0-v1 can
+					// Not committed, or a group error, which v0-v1 can
 					// only report per partition, as Kafka does.
 					ap = offsetAnswerPartition{Partition: p, Offset: -1, hostError: hostError{Error: a.Error}}
 				}

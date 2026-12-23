@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- OffsetFetch v2+ answers a group error (`NOT_COORDINATOR`,
+  `COORDINATOR_NOT_AVAILABLE`, `STALE_MEMBER_EPOCH` and the like) with the
+  group's error code and no topics, as Apache Kafka does. It used to repeat
+  the code on every requested partition too, which librdkafka handles, and
+  reports to the application, as partition errors.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added

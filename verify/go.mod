@@ -58,8 +58,8 @@ require (
 	github.com/mschoch/smat v0.2.0 // indirect
 	github.com/parquet-go/bitpack v1.1.1 // indirect
 	github.com/parquet-go/jsonlite v1.5.7 // indirect
-	github.com/parquet-go/parquet-go v0.34.0 // indirect
-	github.com/pierrec/lz4/v4 v4.1.35 // indirect
+	github.com/parquet-go/parquet-go v0.34.1 // indirect
+	github.com/pierrec/lz4/v4 v4.2.0 // indirect
 	github.com/substrait-io/substrait v0.87.0 // indirect
 	github.com/substrait-io/substrait-go/v8 v8.1.1 // indirect
 	github.com/substrait-io/substrait-protobuf/go v0.85.0 // indirect
